@@ -1,3 +1,5 @@
+import { HighwayPilot } from './highwayPilot.js'
+import { Sprint } from './sprint.js'
 /**
  * Free-roam extension of the vehicle simulation.
  *
@@ -9,15 +11,7 @@
  */
 
 import { VehiclePhysics, clamp } from './physics.js'
-import {
-  SPAWN,
-  WORLD_BOUNDS,
-  isOnRoad,
-  nearestRoadHeading,
-  resolveCollision,
-  surfaceHeightAt,
-  surfaceSlopeAlong,
-} from '../maps/roadWorld.js'
+import * as cityWorld from '../maps/roadWorld.js'
 
 const G = 9.81
 const WHEELBASE = 2.62
@@ -34,8 +28,22 @@ const normalizeAngle = (angle) => {
 }
 
 export class FreeRoamVehiclePhysics extends VehiclePhysics {
+  constructor(options) {
+    super(options)
+    this.world = options.world ?? cityWorld
+    // VehiclePhysics invokes reset() before the subclass constructor returns.
+    // Reset again after assigning the selected world.
+    this.reset()
+  }
+
   reset() {
     super.reset()
+    const { SPAWN, surfaceHeightAt } = this.world ?? cityWorld
+    this.pilot = this.world?.pointAtDistance ? new HighwayPilot(this.world) : null
+    this.crashes = 0
+    this.damage = 0
+    this.crashCooldown = 0
+    this.crashKind = null
     this.x = SPAWN.x
     this.z = SPAWN.z
     this.y = surfaceHeightAt(SPAWN.x, SPAWN.z)
@@ -45,6 +53,7 @@ export class FreeRoamVehiclePhysics extends VehiclePhysics {
     this.impact = 0
     this.wheelspin = false
     this.filteredSteer = 0
+    this.wheelSteer = 0
     this.suspensionTravel = 0
     this.chassisY = this.y
     this.verticalVelocity = 0
@@ -52,7 +61,36 @@ export class FreeRoamVehiclePhysics extends VehiclePhysics {
     this.bodyRoll = 0
   }
 
+  repairHere() {
+    const road = this.world.nearestRoad(this.x, this.z, true)
+    const heading = this.pilot ? road.heading :
+      this.world.nearestRoadHeading?.(road.x, road.z, this.heading) ?? road.heading
+    // Keep trip, fuel, wear, ignition and driver settings intact.
+    this.damage = this.crashCooldown = 0
+    this.crashKind = null
+    this.gear = 1
+    this.preselectedGear = this.transmission.kind === 'dual-clutch' ? 2 : null
+    this.cvtRatio = this.transmission.gearRatios[0]
+    this.shiftTimer = this.shiftCooldown = this.upshiftHold = 0
+    this.shiftTransfer = this.clutchBite = 1
+    this.kickdownArmed = true
+    this.sportDownshiftPending = false
+    this.throttle = this.brake = this.clutch = this.steer = this.boost = 0
+    this.engineTorqueNm = this.engineBraking = this.tyreSlip = 0
+    this.handbrake = this.absActive = this.wheelsLocked = false
+    this.tractionLimited = this.wheelspin = this.limiter = false
+    this.rpm = this.ignition && !this.fuelStarved ? this.engine.idleRpm : 0
+    return this.teleport(road.x, road.z, heading)
+  }
+
   teleport(x, z, heading = this.heading) {
+    this.sprint = new Sprint()
+    if (this.pilot) {
+      const { setKmh, headway, attackGap, extremeGap } = this.pilot
+      this.pilot = new HighwayPilot(this.world, this.world.nearestRoad(x, z)?.along ?? 0)
+      Object.assign(this.pilot, { setKmh, headway, attackGap, extremeGap })
+    }
+    const { surfaceHeightAt, isOnRoad } = this.world ?? cityWorld
     this.x = x
     this.z = z
     this.heading = heading
@@ -72,12 +110,23 @@ export class FreeRoamVehiclePhysics extends VehiclePhysics {
     this.bodyPitch = 0
     this.bodyRoll = 0
     this.filteredSteer = 0
+    this.wheelSteer = 0
     this.offRoad = !isOnRoad(x, z)
     return this.snapshot()
   }
 
+  update(dt, controls = {}) {
+    if (!this.pilot) return super.update(dt, controls)
+    const input = this.pilot.update(clamp(dt, 0.001, 0.05), this, controls)
+    return super.update(dt, input)
+  }
+
   integrateMotion(step, driveForce, stoppingAcceleration, handbrake = false) {
+    const { WORLD_BOUNDS, isOnRoad, nearestRoadHeading, resolveCollision,
+      surfaceHeightAt, surfaceSlopeAlong } = this.world ?? cityWorld
     const previousSpeed = this.speed
+    this.crashCooldown = Math.max(0, this.crashCooldown - step)
+    driveForce *= 1 - this.damage * 0.6
     const throttleLift = this.gear === 0 && this.throttle < 0.08 ? 0.7 : 0
 
     if (this.gear === 0) {
@@ -110,13 +159,14 @@ export class FreeRoamVehiclePhysics extends VehiclePhysics {
       Math.abs(this.steer) < Math.abs(this.filteredSteer) ? 18 : 12)
     // The shared input controller reports left as positive; the bicycle model
     // below uses right as positive, so invert here.
-    const steerAngle = -this.filteredSteer * maxSteer
+    const steerAngle = -this.filteredSteer * maxSteer * (this.wheelsLocked ? 0.12 : 1)
+    this.wheelSteer = -steerAngle
     const kinematicYaw = speedAbs > 0.15 ? (this.speed / WHEELBASE) * Math.tan(steerAngle) : 0
 
     const powerOversteer = this.car.drivetrain === 'RWD' && !this.tractionControl &&
       this.throttle > 0.55 && speedAbs > 8
       ? clamp((this.throttle - 0.55) * speedAbs / 22, 0, 0.35) : 0
-    const lateralGrip = (this.effectiveGrip ?? this.car.grip) * G * (this.offRoad ? 0.7 : 1) *
+    const lateralGrip = (this.wheelsLocked ? 0.15 : 1) * (this.effectiveGrip ?? this.car.grip) * G * (this.offRoad ? 0.7 : 1) *
       (handbrake ? 0.38 : 1) * (this.tractionControl ? 1 : 0.88) *
       (0.9 + this.suspension.spring * 0.16) * (1 - powerOversteer)
     let yawTarget
@@ -133,7 +183,7 @@ export class FreeRoamVehiclePhysics extends VehiclePhysics {
       // Keyboard steer assist: when the driver is not actively steering, ease
       // the heading back toward the road direction under the car. This makes
       // arrow-key driving much less twitchy without taking control away.
-      if (!handbrake && !this.offRoad && Math.abs(this.steer) < 0.08 &&
+      if (this.pilot?.mode !== 'auto' && !handbrake && !this.offRoad && Math.abs(this.steer) < 0.08 &&
         Math.abs(this.slipAngle) < 0.09 && Math.abs(this.yawRate) < 0.35) {
         const roadHeading = nearestRoadHeading(this.x, this.z, this.heading)
         if (roadHeading !== null) {
@@ -181,20 +231,33 @@ export class FreeRoamVehiclePhysics extends VehiclePhysics {
     let nextZ = this.z + velocityZ * step
     this.impact = Math.max(0, this.impact - step * 2.4)
 
-    const hit = resolveCollision(nextX, nextZ, COLLISION_RADIUS)
+    const hit = this.pilot?.collision(this, nextX, nextZ) ??
+      resolveCollision(nextX, nextZ, COLLISION_RADIUS)
     if (hit) {
       nextX = hit.x
       nextZ = hit.z
-      const normalSpeed = velocityX * hit.nx + velocityZ * hit.nz
+      const normalSpeed = velocityX * hit.nx + velocityZ * hit.nz - (hit.velocity ?? 0)
       if (normalSpeed < 0) {
         const tangentX = velocityX - normalSpeed * hit.nx
         const tangentZ = velocityZ - normalSpeed * hit.nz
         this.speed = tangentX * forwardX + tangentZ * forwardZ
         this.lateralVelocity = tangentX * rightX + tangentZ * rightZ
-        this.speed *= 0.72
-        this.lateralVelocity *= 0.65
+        if (!hit.kind) {
+          this.speed *= 0.72
+          this.lateralVelocity *= 0.65
+        } else {
+          this.speed *= 1 - Math.min(0.3, -normalSpeed / 70)
+        }
+        if (normalSpeed < -1 && this.crashCooldown <= 0) {
+          this.pilot?.cancel()
+          this.sprint.running = false
+          this.crashes++
+          this.crashKind = hit.kind ?? 'Collision'
+          this.crashCooldown = 0.9
+          this.damage = Math.min(1, this.damage + Math.min(1, (normalSpeed / 27) ** 2))
+        }
         this.yawRate *= -0.2
-        this.impact = Math.min(1, Math.abs(normalSpeed) / 14)
+        this.impact = Math.max(this.impact, Math.min(1, Math.abs(normalSpeed) / 14))
       }
     }
 
@@ -218,9 +281,12 @@ export class FreeRoamVehiclePhysics extends VehiclePhysics {
     this.bodyPitch = approach(this.bodyPitch,
       clamp(acceleration * 0.009 / (0.7 + this.suspension.spring), -0.075, 0.075),
       step, 3 + this.suspension.damper * 5)
+    // A car's sprung body leans only a few degrees. The previous coefficient
+    // and 0.11 rad limit made quick left/right corrections look like a bike.
+    const lateralAcceleration = this.yawRate * this.speed
     this.bodyRoll = approach(this.bodyRoll,
-      clamp(-this.yawRate * speedAbs * 0.008 / (0.7 + this.suspension.spring), -0.11, 0.11),
-      step, 3 + this.suspension.damper * 5)
+      clamp(lateralAcceleration * 0.0024 / (0.7 + this.suspension.spring), -0.043, 0.043),
+      step, 2.2 + this.suspension.damper * 2.4)
     this.distance += travelled
     this.odometer += Math.abs(this.speed) * step
     this.elapsed += step
@@ -233,12 +299,32 @@ export class FreeRoamVehiclePhysics extends VehiclePhysics {
     const snapshot = super.snapshot()
     return {
       ...snapshot,
+      traffic: this.pilot?.cars,
+      assist: this.pilot?.mode ?? 'off',
+      cruiseKmh: this.pilot?.setKmh,
+      aggressive: this.pilot?.aggressive,
+      extreme: this.pilot?.extreme,
+      laneBlocked: this.pilot?.blocked,
+      passStatus: this.pilot?.passStatus,
+      headway: this.pilot?.currentGap,
+      followDistance: this.pilot?.followDistance(this.speed),
+      leadGap: this.pilot?.gap,
+      pilotTarget: Math.round((this.pilot?.target ?? 0) * 3.6),
+      pilotLimit: this.pilot?.reason,
+      pilotMove: this.pilot?.change
+        ? (this.pilot.lane > this.pilot.change.from ? 'Passing right'
+          : this.pilot.change.passing ? 'Passing left' : 'Moving left')
+        : this.pilot?.passing ? 'Overtaking' : null,
+      damage: this.damage,
+      crashes: this.crashes,
+      crashKind: this.crashKind,
       x: this.x,
       y: this.y,
       z: this.z,
       heading: this.heading,
       slope: this.slope,
       signedSpeed: this.speed,
+      wheelSteer: this.wheelSteer,
       slipAngle: this.slipAngle,
       impact: this.impact,
       wheelspin: this.wheelspin,

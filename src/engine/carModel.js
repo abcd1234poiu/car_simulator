@@ -68,60 +68,28 @@ const CAR_SHAPES = {
     scoop: false,
   },
   muscle: {
-    length: 4.78,
-    width: 1.94,
+    length: 4.79, width: 1.92,
     body: [
-      [-2.36, 0.32],
-      [-2.38, 0.62],
-      [-2.25, 0.82],
-      [-1.55, 0.9],
-      [-0.75, 0.93],
-      [1.0, 0.94],
-      [1.9, 0.92],
-      [2.3, 0.88],
-      [2.36, 0.62],
-      [2.25, 0.34],
-      [1.2, 0.28],
-      [-1.5, 0.28],
+      [-2.34, 0.26], [-2.39, 0.58], [-2.27, 0.79], [-1.43, 0.91],
+      [-0.74, 0.93], [0.6, 0.94], [1.52, 1.02], [2.37, 0.97],
+      [2.39, 0.52], [2.28, 0.27], [-1.6, 0.23],
     ],
-    glass: [
-      [-0.92, 0.94],
-      [-0.42, 1.2],
-      [0.2, 1.23],
-      [1.05, 0.96],
-    ],
-    glassWidth: 1.66,
-    roof: { z: -0.1, y: 1.225, length: 0.86, width: 1.76 },
-    spoiler: { z: 1.95, y: 1.04 },
-    scoop: true,
+    glass: [[-0.95, 0.93], [-0.28, 1.31], [0.48, 1.32], [1.69, 1.0]],
+    glassWidth: 1.64,
+    roof: { z: 0.1, y: 1.32, length: 0.82, width: 1.54 },
+    spoiler: null, scoop: false,
   },
   gt: {
-    length: 4.95,
-    width: 1.9,
+    length: 4.71, width: 1.90,
     body: [
-      [-2.44, 0.3],
-      [-2.46, 0.56],
-      [-2.33, 0.76],
-      [-1.6, 0.84],
-      [-0.8, 0.88],
-      [1.2, 0.9],
-      [2.05, 0.88],
-      [2.4, 0.82],
-      [2.47, 0.56],
-      [2.35, 0.32],
-      [1.3, 0.26],
-      [-1.6, 0.26],
+      [-2.33, 0.23], [-2.35, 0.59], [-2.18, 0.78], [-1.5, 0.9],
+      [-0.85, 0.94], [0.64, 0.98], [1.46, 1.06], [2.32, 1.01],
+      [2.35, 0.51], [2.24, 0.28], [-1.55, 0.22],
     ],
-    glass: [
-      [-1.0, 0.88],
-      [-0.45, 1.14],
-      [0.35, 1.18],
-      [1.25, 0.92],
-    ],
+    glass: [[-1.1, 0.94], [-0.41, 1.32], [0.52, 1.34], [1.58, 1.05]],
     glassWidth: 1.62,
-    roof: { z: 0, y: 1.175, length: 0.98, width: 1.72 },
-    spoiler: null,
-    scoop: false,
+    roof: { z: 0.055, y: 1.34, length: 0.98, width: 1.56 },
+    spoiler: { z: 2.13, y: 1.21 }, scoop: true,
   },
   hatch: {
     length: 3.98,
@@ -198,7 +166,7 @@ function sculptBodyPlan(geometry, length) {
   return geometry
 }
 
-export function createCarModel(car) {
+export function createCarModel(car, { plate } = {}) {
   const group = new THREE.Group()
   const wheels = []
 
@@ -293,7 +261,7 @@ export function createCarModel(car) {
     gtLensMaterial.side = THREE.DoubleSide
   }
   const { length, width } = shape
-  const axleZ = length / 2 - 0.92
+  const axleZ = car.wheelbase ? car.wheelbase / 2 : length / 2 - 0.92
   const wheelRadius = car.wheelRadius
 
   const addRod = (start, end, radius, material) => {
@@ -653,21 +621,37 @@ export function createCarModel(car) {
   diffuser.position.set(0, 0.24, rearZ + 0.03)
   group.add(diffuser)
 
-  const tailHousing = new THREE.Mesh(new THREE.BoxGeometry(1.44, 0.19, 0.08), trimMaterial)
-  tailHousing.position.set(0, 0.76, rearZ + 0.015)
-  group.add(tailHousing)
-  const brakeBar = new THREE.Mesh(new THREE.BoxGeometry(1.34, 0.075, 0.055), brakeLightMaterial)
-  brakeBar.position.set(0, 0.765, rearZ + 0.055)
-  group.add(brakeBar)
+  const fastback = car.id === 'mustang-gt'
+  const tailHousing = new THREE.Mesh(new THREE.BoxGeometry(1.79, 0.31, 0.085), trimMaterial)
+  tailHousing.position.set(0, 0.79, rearZ - 0.005)
+  if (!isGT) group.add(tailHousing)
   for (const side of [-1, 1]) {
-    for (let segment = 0; segment < 3; segment += 1) {
-      const led = new THREE.Mesh(
-        new THREE.BoxGeometry(0.14, 0.031, 0.015), brakeLightMaterial)
-      led.position.set(side * (0.46 + segment * 0.105), 0.81, rearZ + 0.063)
-      group.add(led)
+    if (isGT) {
+      for (const [offset, radius] of [[0.46, 0.085], [0.72, 0.113]]) {
+        const bezel = new THREE.Mesh(new THREE.CylinderGeometry(radius + 0.03,
+          radius + 0.03, 0.08, 32), trimMaterial)
+        bezel.rotation.x = Math.PI / 2
+        bezel.position.set(side * offset, 0.8, rearZ)
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(radius, 0.019, 8, 36), brakeLightMaterial)
+        ring.name = 'r35-ring'
+        ring.position.set(side * offset, 0.8, rearZ + 0.048)
+        group.add(bezel, ring)
+      }
+    } else if (fastback) {
+      for (let i = 0; i < 3; i++) {
+        const blade = new THREE.Mesh(new THREE.BoxGeometry(0.066, 0.23, 0.07), brakeLightMaterial)
+        blade.name = 'fastback-blade'
+        blade.rotation.z = -side * 0.17
+        blade.position.set(side * (0.46 + i * 0.15), 0.79, rearZ + 0.06)
+        group.add(blade)
+      }
+    } else {
+      const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.49, 0.095, 0.055), brakeLightMaterial)
+      lamp.position.set(side * 0.6, 0.79, rearZ + 0.055)
+      group.add(lamp)
     }
     const reverseLamp = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.085, 0.04), reverseLightMaterial)
-    reverseLamp.position.set(side * 0.55, 0.69, rearZ + 0.055)
+    reverseLamp.position.set(side * 0.29, 0.69, rearZ + 0.055)
     group.add(reverseLamp)
   }
 
@@ -677,6 +661,23 @@ export function createCarModel(car) {
     emissiveIntensity: 0.16,
     roughness: 0.5,
   })
+  if (plate) {
+    const canvas = document.createElement('canvas')
+    canvas.width = 256
+    canvas.height = 72
+    const ctx = canvas.getContext('2d')
+    ctx.fillStyle = '#101114'
+    ctx.fillRect(0, 0, 256, 72)
+    ctx.fillStyle = '#ffffff'
+    ctx.font = 'bold 52px sans-serif'
+    ctx.textAlign = 'center'
+    ctx.fillText(plate, 128, 55, 238)
+    plateMaterial.map = new THREE.CanvasTexture(canvas)
+    plateMaterial.map.colorSpace = THREE.SRGBColorSpace
+    plateMaterial.color.set(0xffffff)
+    plateMaterial.emissiveIntensity = 0
+    plateMaterial.addEventListener('dispose', () => plateMaterial.map.dispose())
+  }
   const rearPlate = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.12, 0.022), plateMaterial)
   rearPlate.position.set(0, 0.55, rearZ + 0.045)
   group.add(rearPlate)
@@ -690,10 +691,10 @@ export function createCarModel(car) {
     roughness: 0.22,
   })
   const exhaustGeometry = new THREE.CylinderGeometry(0.06, 0.06, 0.18, 14)
-  for (const side of [-1, 1]) {
+  for (const offset of isGT || fastback ? [-0.76, -0.61, 0.61, 0.76] : [-0.36, 0.36]) {
     const exhaust = new THREE.Mesh(exhaustGeometry, exhaustMaterial)
     exhaust.rotation.x = Math.PI / 2
-    exhaust.position.set(side * 0.36, 0.32, rearZ + 0.03)
+    exhaust.position.set(offset, 0.32, rearZ + 0.06)
     group.add(exhaust)
   }
 
@@ -856,7 +857,8 @@ export function createCarModel(car) {
   shadowCanvas.height = 128
   const shadowCtx = shadowCanvas.getContext('2d')
   const shadowGradient = shadowCtx.createRadialGradient(64, 64, 8, 64, 64, 62)
-  shadowGradient.addColorStop(0, 'rgba(0,0,0,0.55)')
+  shadowGradient.addColorStop(0, 'rgba(0,0,0,0.82)')
+  shadowGradient.addColorStop(0.62, 'rgba(0,0,0,0.42)')
   shadowGradient.addColorStop(1, 'rgba(0,0,0,0)')
   shadowCtx.fillStyle = shadowGradient
   shadowCtx.fillRect(0, 0, 128, 128)
@@ -870,6 +872,7 @@ export function createCarModel(car) {
       opacity: 0.78,
     }),
   )
+  shadow.userData.contactShadow = true
   shadow.rotation.x = -Math.PI / 2
   shadow.position.y = 0.015
   group.add(shadow)
@@ -880,5 +883,5 @@ export function createCarModel(car) {
   group.add(headlight)
   group.add(headlight.target)
 
-  return { group, wheels, brakeLightMaterial, reverseLightMaterial, headlight }
+  return { group, wheels, brakeLightMaterial, reverseLightMaterial, headlight, rearZ }
 }

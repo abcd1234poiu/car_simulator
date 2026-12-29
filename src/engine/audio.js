@@ -25,6 +25,26 @@ export function drivingNoiseLevels(speedKmh, offRoad = false) {
   }
 }
 
+/** Constant-power-style weights for the three CC0 recorded engine loops. */
+export function recordedEngineMix(rpm, throttle, idleRpm, maxRpm) {
+  const rev = clamp((rpm - idleRpm) / Math.max(1, maxRpm - idleRpm), 0, 1)
+  const load = clamp(throttle, 0, 1)
+  const high = clamp((rev - 0.28) / 0.62, 0, 1)
+  const middle = Math.sin(clamp(rev / 0.9, 0, 1) * Math.PI)
+  return {
+    gains: [
+      (0.07 + 0.38 * (1 - rev) ** 1.5) * (1 - load * 0.17),
+      middle * (0.22 + load * 0.32),
+      Math.sqrt(high) * (0.13 + load * 0.43),
+    ],
+    rates: [
+      clamp(rpm / Math.max(idleRpm, 1), 0.88, 1.22),
+      clamp(rpm / 3000, 0.64, 1.55),
+      clamp(rpm / 5400, 0.68, 1.4),
+    ],
+  }
+}
+
 const SAMPLE_BY_PROFILE = {
   quiet: 2,
   smooth: 2,
@@ -76,16 +96,20 @@ export class EngineAudio {
     this.previewFrame = null
     this.volume = 1.45
     this.workletNode = null
-    this.ignitionTimer = null
     this.starterGain = null
     this.starterSources = []
     this.ignitionCatch = false
-    this.ignitionRevAt = null
     this.sampleBuffers = null
     this.sampleLoadPromise = null
     this.sampleSource = null
     this.sampleGain = null
     this.sampleFilter = null
+    this.soundBank = 'recorded'
+    this.recordedBuffers = null
+    this.recordedLoadPromise = null
+    this.recordedSources = []
+    this.recordedGains = []
+    this.recordedFilters = []
     this.lastThrottle = 0
     this.lastRpm = 0
     this.popCooldown = 0
@@ -122,6 +146,10 @@ export class EngineAudio {
     compressor.attack.value = 0.004
     compressor.release.value = 0.25
 
+    // Keep ignition effects independent of the running engine mix.
+    const starterBus = ctx.createGain()
+    starterBus.gain.value = this.muted ? 0 : this.volume
+    starterBus.connect(compressor)
     master.connect(compressor)
     compressor.connect(ctx.destination)
 
@@ -257,7 +285,7 @@ export class EngineAudio {
       subGain,
       whine,
       whineGain,
-      compressor,
+      compressor, starterBus,
     }
     this.applyMasterGain(0)
     this.loadWorklet(ctx)
@@ -280,8 +308,7 @@ export class EngineAudio {
       this.configureVoice()
       if (this.lastState) this.update(this.lastState)
       const now = ctx.currentTime
-      this.nodes.workletGain.gain.setTargetAtTime(1, now, 0.1)
-      this.nodes.fallbackGain.gain.setTargetAtTime(0, now, 0.1)
+      this.applySynthesisMix(now)
     } catch (error) {
       console.warn('Combustion audio unavailable; using oscillator fallback', error)
     }
@@ -303,6 +330,28 @@ export class EngineAudio {
   setAspiration(aspiration) {
     this.aspiration = aspiration ?? null
     this.configureVoice()
+  }
+
+  applySynthesisMix(now = this.context?.currentTime ?? 0) {
+    if (!this.nodes) return
+    const recorded = this.soundBank === 'recorded' && this.recordedSources.length === 3
+    this.nodes.workletGain.gain.setTargetAtTime(this.workletNode ? recorded ? 0.12 : 1 : 0, now, 0.08)
+    this.nodes.fallbackGain.gain.setTargetAtTime(this.workletNode ? 0 : recorded ? 0.16 : 1, now, 0.08)
+  }
+
+  setSoundBank(bank) {
+    const next = bank === 'classic' ? 'classic' : 'recorded'
+    if (this.soundBank === next) return next
+    this.soundBank = next
+    this.stopSampleEngine()
+    if (this.context && this.started) {
+      this.ensureEngineSamples(this.context)
+      if ((next === 'recorded' && this.recordedBuffers) || (next === 'classic' && this.sampleBuffers)) {
+        this.startSampleEngine()
+      }
+    }
+    this.applySynthesisMix()
+    return next
   }
 
   configureVoice() {
@@ -330,9 +379,31 @@ export class EngineAudio {
       type: 'engine', profile, cylinders: this.engine.cylinders,
       maxRpm: this.engine.maxRpm, volume: this.voiceSound.volume,
     })
+    this.applySynthesisMix()
   }
 
   ensureEngineSamples(ctx) {
+    if (this.soundBank === 'recorded') {
+      if (this.recordedBuffers) return Promise.resolve(this.recordedBuffers)
+      if (this.recordedLoadPromise) return this.recordedLoadPromise
+      this.recordedLoadPromise = Promise.all(
+        ['idle', 'mid', 'high', 'idle_i4'].map(async (part) => {
+          const response = await fetch(`/audio/engine/recorded_${part}.mp3`)
+          if (!response.ok) throw new Error(`recorded ${part}: HTTP ${response.status}`)
+          return ctx.decodeAudioData(await response.arrayBuffer())
+        }),
+      ).then((buffers) => {
+        if (this.context !== ctx) return null
+        this.recordedBuffers = buffers
+        if (this.started && this.soundBank === 'recorded') this.startSampleEngine()
+        return buffers
+      }).catch((error) => {
+        console.warn('Recorded engine pack unavailable; keeping synthesized audio', error)
+        this.recordedLoadPromise = null
+        return null
+      })
+      return this.recordedLoadPromise
+    }
     if (this.sampleBuffers) return Promise.resolve(this.sampleBuffers)
     if (this.sampleLoadPromise) return this.sampleLoadPromise
     this.sampleLoadPromise = Promise.all(
@@ -344,7 +415,7 @@ export class EngineAudio {
     ).then((buffers) => {
       if (this.context !== ctx) return null
       this.sampleBuffers = buffers
-      if (this.started) this.startSampleEngine()
+      if (this.started && this.soundBank === 'classic') this.startSampleEngine()
       return buffers
     }).catch((error) => {
       console.warn('Engine sample pack unavailable; keeping synthesized audio', error)
@@ -355,8 +426,35 @@ export class EngineAudio {
   }
 
   startSampleEngine() {
-    if (!this.context || !this.nodes || !this.sampleBuffers || !this.started) return
+    if (!this.context || !this.nodes || !this.started) return
     this.stopSampleEngine()
+    if (this.soundBank === 'recorded') {
+      if (!this.recordedBuffers) return
+      const buffers = [
+        this.engine.cylinders <= 4 ? this.recordedBuffers[3] : this.recordedBuffers[0],
+        this.recordedBuffers[1], this.recordedBuffers[2],
+      ]
+      for (const buffer of buffers) {
+        const source = this.context.createBufferSource()
+        source.buffer = buffer
+        source.loop = true
+        const filter = this.context.createBiquadFilter()
+        filter.type = 'lowpass'
+        filter.frequency.value = 4500
+        const gain = this.context.createGain()
+        gain.gain.value = 0
+        source.connect(filter)
+        filter.connect(gain)
+        gain.connect(this.nodes.master)
+        source.start()
+        this.recordedSources.push(source)
+        this.recordedGains.push(gain)
+        this.recordedFilters.push(filter)
+      }
+      this.applySynthesisMix()
+      return
+    }
+    if (!this.sampleBuffers) return
     const profile = this.voiceSound?.profile ?? 'smooth'
     const buffer = this.sampleBuffers[SAMPLE_BY_PROFILE[profile] ?? 2] ?? this.sampleBuffers[0]
     if (!buffer) return
@@ -380,6 +478,15 @@ export class EngineAudio {
   }
 
   stopSampleEngine() {
+    for (const source of this.recordedSources) {
+      try { source.stop() } catch { /* already stopped */ }
+      source.disconnect()
+    }
+    for (const filter of this.recordedFilters) filter.disconnect()
+    for (const gain of this.recordedGains) gain.disconnect()
+    this.recordedSources = []
+    this.recordedGains = []
+    this.recordedFilters = []
     if (this.sampleSource) {
       try { this.sampleSource.stop() } catch { /* already stopped */ }
       this.sampleSource.disconnect()
@@ -407,19 +514,74 @@ export class EngineAudio {
     const flare = this.ignitionCatch
     this.ignitionCatch = false
     this.ensureEngineSamples(ctx)
-    if (this.sampleBuffers) this.startSampleEngine()
+    if ((this.soundBank === 'recorded' && this.recordedBuffers) ||
+      (this.soundBank === 'classic' && this.sampleBuffers)) this.startSampleEngine()
     this.update({
-      rpm: this.engine.idleRpm + (flare ? 420 : 0),
-      throttle: flare ? 0.35 : 0.18,
+      rpm: this.engine.idleRpm,
+      throttle: flare ? 0.09 : 0.18,
     })
     this.applyMasterGain(0.9, 0.35)
     if (flare) {
-      const profile = this.voiceSound?.profile ?? this.engine.sound?.profile
-      const hot = ['muscle', 'turbo', 'twin-turbo', 'supercharged', 'vtec'].includes(profile)
-      if (hot) this.playExhaustPop(0.22)
-      this.popCooldown = this.context.currentTime + 0.5
+      this.ignitionPulse(108, 49, 0.18, 0.13)
+      this.popCooldown = this.context.currentTime + 1.5
     }
     return true
+  }
+
+  ignitionPulse(from, to, duration, level, delay = 0) {
+    const ctx = this.context
+    const at = ctx.currentTime + delay
+    const source = ctx.createOscillator()
+    const gain = ctx.createGain()
+    source.type = 'triangle'
+    source.frequency.setValueAtTime(from, at)
+    source.frequency.exponentialRampToValueAtTime(to, at + duration)
+    gain.gain.setValueAtTime(0, at)
+    gain.gain.linearRampToValueAtTime(level, at + 0.003)
+    gain.gain.exponentialRampToValueAtTime(0.0001, at + duration)
+    source.connect(gain).connect(this.nodes.starterBus)
+    source.start(at)
+    source.stop(at + duration)
+    this.starterSources.push(source)
+  }
+
+  powerOn() {
+    const ctx = this.ensureContext()
+    if (!ctx) return
+    if (ctx.state === 'suspended') ctx.resume().catch(() => {})
+    // Relay contacts close, then the fuel pump spins up and fades.
+    this.ignitionPulse(1750, 290, 0.027, 0.085)
+    this.ignitionPulse(980, 165, 0.045, 0.055, 0.042)
+    const pump = ctx.createOscillator()
+    const gain = ctx.createGain()
+    const now = ctx.currentTime
+    pump.frequency.setValueAtTime(170, now)
+    pump.frequency.exponentialRampToValueAtTime(435, now + 0.19)
+    pump.frequency.linearRampToValueAtTime(405, now + 1.04)
+    gain.gain.setValueAtTime(0, now)
+    gain.gain.linearRampToValueAtTime(0.012, now + 0.16)
+    gain.gain.setValueAtTime(0.009, now + 0.75)
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 1.08)
+    pump.connect(gain).connect(this.nodes.starterBus)
+    pump.start(now)
+    pump.stop(now + 1.1)
+    this.starterSources.push(pump)
+  }
+
+  playCrash(impact) {
+    if (!this.context || !this.nodes || this.muted) return
+    const ctx = this.context
+    const noise = ctx.createBufferSource()
+    noise.buffer = createNoiseBuffer(ctx, 0.45)
+    const filter = ctx.createBiquadFilter()
+    const gain = ctx.createGain()
+    const now = ctx.currentTime
+    filter.frequency.setValueAtTime(2400, now)
+    filter.frequency.exponentialRampToValueAtTime(95, now + 0.32)
+    gain.gain.setValueAtTime(0.34 * impact, now)
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.43)
+    noise.connect(filter).connect(gain).connect(this.nodes.starterBus)
+    noise.start(now)
   }
 
   playStarter() {
@@ -431,13 +593,15 @@ export class EngineAudio {
     out.gain.linearRampToValueAtTime(0.26, now + 0.045)
     out.gain.setValueAtTime(0.23, now + 0.52)
     out.gain.exponentialRampToValueAtTime(0.001, now + 0.86)
-    out.connect(this.nodes.master)
+    out.connect(this.nodes.starterBus)
+    this.ignitionPulse(740, 105, 0.065, 0.14)
 
     // Low starter-motor rumble.
     const motor = ctx.createOscillator()
     motor.type = 'sawtooth'
     motor.frequency.setValueAtTime(46, now)
-    motor.frequency.linearRampToValueAtTime(92, now + 0.72)
+    motor.frequency.linearRampToValueAtTime(73, now + 0.14)
+    motor.frequency.linearRampToValueAtTime(81, now + 0.68)
     const motorFilter = ctx.createBiquadFilter()
     motorFilter.type = 'lowpass'
     motorFilter.frequency.setValueAtTime(180, now)
@@ -485,9 +649,15 @@ export class EngineAudio {
     // Rhythmic crank pulses.
     const lfo = ctx.createOscillator()
     lfo.type = 'sine'
-    lfo.frequency.value = 9.4
+    // Compression strokes per second at roughly 215 crank RPM.
+    lfo.frequency.value = (this.engine.cylinders ?? 4) * 215 / 120
     const lfoGain = ctx.createGain()
-    lfoGain.gain.value = 0.03
+    lfoGain.gain.value = 0.075
+    const compression = ctx.createGain()
+    compression.gain.value = 7
+    lfo.connect(compression)
+    compression.connect(motor.frequency)
+    compression.connect(whine.frequency)
     lfo.connect(lfoGain)
     lfoGain.connect(out.gain)
 
@@ -505,26 +675,13 @@ export class EngineAudio {
     firing.connect(firingGain)
     firingGain.connect(out)
 
-    // A soft compression thump as the engine catches.
-    const catchOsc = ctx.createOscillator()
-    catchOsc.type = 'sine'
-    catchOsc.frequency.setValueAtTime(92, now + 0.58)
-    catchOsc.frequency.exponentialRampToValueAtTime(54, now + 0.9)
-    const catchGain = ctx.createGain()
-    catchGain.gain.setValueAtTime(0, now)
-    catchGain.gain.setValueAtTime(0, now + 0.56)
-    catchGain.gain.linearRampToValueAtTime(0.09, now + 0.62)
-    catchGain.gain.exponentialRampToValueAtTime(0.001, now + 0.92)
-    catchOsc.connect(catchGain)
-    catchGain.connect(out)
-
-    for (const source of [motor, whine, noise, lfo, firing, catchOsc]) {
+    const sources = [motor, whine, noise, lfo, firing]
+    for (const source of sources) {
       source.start(now)
-      source.stop(now + 0.95)
+      source.stop(now + 0.86)
     }
-
     this.starterGain = out
-    this.starterSources = [motor, whine, noise, lfo, firing, catchOsc]
+    this.starterSources.push(...sources)
   }
 
   setPopListener(listener) {
@@ -588,27 +745,18 @@ export class EngineAudio {
     this.started = false
     this.paused = false
     this.ignitionCatch = true
-    this.applyMasterGain(0.9, 0.03)
     this.playStarter()
-    window.clearTimeout(this.ignitionTimer)
-    this.ignitionTimer = window.setTimeout(() => {
-      this.ignitionTimer = null
-      this.start(engine, aspiration)
-      this.ignitionRevAt = performance.now()
-    }, 820)
     return true
   }
 
   stop() {
     this.stopPreview()
     this.stopSampleEngine()
-    window.clearTimeout(this.ignitionTimer)
-    this.ignitionTimer = null
-    if (this.starterGain) {
+    if (this.starterSources.length) {
       const now = this.context?.currentTime ?? 0
       try {
-        this.starterGain.gain.cancelScheduledValues(now)
-        this.starterGain.gain.setTargetAtTime(0, now, 0.02)
+        this.starterGain?.gain.cancelScheduledValues(now)
+        this.starterGain?.gain.setTargetAtTime(0, now, 0.02)
       } catch {
         // The context may already be closed.
       }
@@ -620,7 +768,6 @@ export class EngineAudio {
     }
     this.started = false
     this.ignitionCatch = false
-    this.ignitionRevAt = null
     this.popCooldown = 0
     this.shiftDuckingUntil = 0
     this.applyMasterGain(0, 0.15)
@@ -628,6 +775,7 @@ export class EngineAudio {
 
   setMuted(muted) {
     this.muted = muted
+    if (this.nodes) this.nodes.starterBus.gain.value = muted ? 0 : this.volume
     this.applyMasterGain(this.started ? 0.9 : 0)
   }
 
@@ -644,22 +792,6 @@ export class EngineAudio {
   update({ rpm = 900, throttle = 0, boost = 0, limiter = false,
     shiftEvent = null, speedKmh = 0, offRoad = false, gear = 1, dt = 0 }) {
     if (!this.started || !this.context || !this.engine || !this.nodes) return
-
-    // Short engine blip when the engine catches after ignition.
-    if (this.ignitionRevAt !== null) {
-      const elapsed = performance.now() - this.ignitionRevAt
-      const duration = 950
-      if (elapsed < duration) {
-        const t = elapsed / duration
-        const blip = Math.sin(t * Math.PI) ** 1.35
-        rpm = this.engine.idleRpm +
-          blip * (this.engine.redline * 0.42 - this.engine.idleRpm)
-        throttle = Math.max(throttle, 0.2 + blip * 0.6)
-        boost = Math.max(boost, blip * 0.55)
-      } else {
-        this.ignitionRevAt = null
-      }
-    }
 
     this.lastState = { rpm, throttle, boost, limiter, speedKmh, offRoad }
     const nodes = this.nodes
@@ -731,6 +863,15 @@ export class EngineAudio {
     const engineLevel = (0.09 + load * 0.2 + revRatio * 0.09 + highCam * 0.045) * sound.volume
     nodes.engineGain.gain.setTargetAtTime(engineLevel, now, 0.045)
 
+    if (this.recordedSources.length === 3) {
+      const { gains, rates } = recordedEngineMix(safeRpm, load, this.engine.idleRpm, this.engine.maxRpm)
+      for (let index = 0; index < 3; index += 1) {
+        this.recordedGains[index].gain.setTargetAtTime(gains[index] * sound.volume, now, 0.07)
+        this.recordedSources[index].playbackRate.setTargetAtTime(rates[index], now, 0.08)
+        this.recordedFilters[index].frequency.setTargetAtTime(
+          clamp(900 + revRatio * 3400 + load * 1800, 800, 6000), now, 0.1)
+      }
+    }
     if (this.sampleSource && this.sampleGain && this.sampleFilter) {
       const sampleLevel = engineSampleLevel(safeRpm, load, this.engine.maxRpm,
         sound.volume ?? 1, sound.profile === 'quiet')
@@ -783,7 +924,8 @@ export class EngineAudio {
     this.started = true
     this.paused = false
     this.ensureEngineSamples(ctx)
-    if (this.sampleBuffers) this.startSampleEngine()
+    if ((this.soundBank === 'recorded' && this.recordedBuffers) ||
+      (this.soundBank === 'classic' && this.sampleBuffers)) this.startSampleEngine()
     this.applyMasterGain(0.85, 0.2)
 
     const startedAt = performance.now()
@@ -810,8 +952,6 @@ export class EngineAudio {
   dispose() {
     this.stopPreview()
     this.stopSampleEngine()
-    window.clearTimeout(this.ignitionTimer)
-    this.ignitionTimer = null
     if (this.context) {
       this.context.close().catch(() => {})
       this.context = null

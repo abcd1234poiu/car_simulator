@@ -1,3 +1,6 @@
+import { TyreEffects } from './tyreEffects.js'
+import { rigRoadContact, placeCar } from './roadContact.js'
+import { drawSceneFrame } from './sceneFrame.js'
 /** Three.js scene for the expanded two-city driving world. */
 import * as THREE from 'three'
 import { createCarModel, createSunTexture } from './carModel.js'
@@ -256,20 +259,6 @@ function createStopMarker(color) {
   return group
 }
 
-function createSmokeTexture() {
-  const canvas = document.createElement('canvas')
-  canvas.width = 64
-  canvas.height = 64
-  const context = canvas.getContext('2d')
-  const gradient = context.createRadialGradient(32, 32, 2, 32, 32, 31)
-  gradient.addColorStop(0, 'rgba(225,230,235,0.62)')
-  gradient.addColorStop(0.5, 'rgba(190,200,210,0.3)')
-  gradient.addColorStop(1, 'rgba(170,180,190,0)')
-  context.fillStyle = gradient
-  context.fillRect(0, 0, 64, 64)
-  return new THREE.CanvasTexture(canvas)
-}
-
 function createFlameTexture() {
   const canvas = document.createElement('canvas')
   canvas.width = 96
@@ -290,7 +279,7 @@ export class RoadScene {
   constructor(canvas, car) {
     this.canvas = canvas
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' })
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.3))
+    this.pixelRatio = Math.min(window.devicePixelRatio || 1, 1.3)
     this.renderer.outputColorSpace = THREE.SRGBColorSpace
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
     this.renderer.toneMappingExposure = 1.25
@@ -341,7 +330,7 @@ export class RoadScene {
     const model = createCarModel(car)
     this.carGroup = model.group
     this.carGroup.rotation.order = 'YXZ'
-    this.wheels = model.wheels
+    this.contact = rigRoadContact(model, car)
     this.brakeLightMaterial = model.brakeLightMaterial
     this.reverseLightMaterial = model.reverseLightMaterial
     this.scene.add(this.carGroup)
@@ -358,11 +347,11 @@ export class RoadScene {
           return
         }
         const previous = this.carGroup
+        this.contact = rigRoadContact(loaded, car)
         this.carGroup = loaded.group
         this.carGroup.rotation.order = 'YXZ'
         this.carGroup.position.copy(previous.position)
         this.carGroup.rotation.copy(previous.rotation)
-        this.wheels = loaded.wheels
         this.brakeLightMaterial = loaded.brakeLightMaterial ?? this.brakeLightMaterial
         this.reverseLightMaterial = loaded.reverseLightMaterial
         this.scene.add(this.carGroup)
@@ -373,10 +362,7 @@ export class RoadScene {
       })
     }
 
-    this.smokeTexture = createSmokeTexture()
-    this.smoke = []
-    this.smokeClock = 0
-    this.skidClock = 0
+    this.tyres = new TyreEffects(this.scene, car.drivetrain)
     this.flameTexture = createFlameTexture()
     this.exhaustFlashes = []
     this.exhaustLight = new THREE.PointLight(0xff7a2a, 0, 7, 2)
@@ -428,27 +414,17 @@ export class RoadScene {
     window.addEventListener('pointermove', this.handleOrbitMove)
     window.addEventListener('pointerup', this.handleOrbitUp)
     window.addEventListener('pointercancel', this.handleOrbitUp)
-    this.skidCount = 0
-    this.skids = new THREE.InstancedMesh(
-      new THREE.BoxGeometry(0.2, 0.012, 1.1),
-      new THREE.MeshBasicMaterial({ color: 0x111517, transparent: true, opacity: 0.37,
-        depthWrite: false }),
-      240,
-    )
-    this.skids.count = 0
-    this.skids.frustumCulled = false
-    this.scene.add(this.skids)
-
     this.stopMarkers = {
       pickup: createStopMarker(0xf9c86a),
       dropoff: createStopMarker(0xfb7185),
     }
     this.scene.add(this.stopMarkers.pickup, this.stopMarkers.dropoff)
-    this.roll = 0
     this.clock = 0
-    this.resizeObserver = new ResizeObserver(() => this.resize())
+    this.resizeObserver = new ResizeObserver(() => drawSceneFrame(this, true))
     this.resizeObserver.observe(canvas.parentElement ?? canvas)
-    this.resize()
+    this.lastRenderAt = performance.now()
+    this.frameTime = 16
+    this.qualityClock = 0
     this.update(0, SPAWN)
   }
 
@@ -459,24 +435,13 @@ export class RoadScene {
     if (dropoff) this.stopMarkers.dropoff.position.set(dropoff.x, surfaceHeightAt(dropoff.x, dropoff.z), dropoff.z)
   }
 
-  resize() {
-    const parent = this.canvas.parentElement
-    const width = parent?.clientWidth || this.canvas.clientWidth || 1
-    const height = parent?.clientHeight || this.canvas.clientHeight || 1
-    this.renderer.setSize(width, height, false)
-    this.camera.aspect = width / height
-    this.camera.updateProjectionMatrix()
-  }
-
   update(dt, telemetry) {
     const step = clamp(dt, 0, 0.05)
     const x = telemetry?.x ?? SPAWN.x
     const z = telemetry?.z ?? SPAWN.z
     const heading = telemetry?.heading ?? SPAWN.heading
     const speed = telemetry?.speed ?? 0
-    const steer = telemetry?.steer ?? 0
     const braking = telemetry?.brake ?? 0
-    const slip = telemetry?.slipAngle ?? 0
     this.clock += step
 
     const groundY = telemetry?.y ?? surfaceHeightAt(x, z)
@@ -484,18 +449,7 @@ export class RoadScene {
     this.lastZ = z
     this.lastHeading = heading
     this.lastGroundY = groundY
-    this.carGroup.position.set(x, groundY + (telemetry?.suspensionTravel ?? 0) + 0.15, z)
-    this.roll = damp(this.roll, clamp((telemetry?.bodyRoll ?? 0) - slip * 0.08, -0.14, 0.14), step, 6)
-    this.carGroup.rotation.set(
-      clamp(Math.atan(telemetry?.slope ?? 0) + (telemetry?.bodyPitch ?? 0), -0.3, 0.3),
-      -heading,
-      this.roll,
-    )
-    const spin = ((telemetry?.signedSpeed ?? speed) * step) / 0.34
-    for (const wheel of this.wheels) {
-      wheel.spin.rotation.x -= spin
-      if (wheel.front) wheel.pivot.rotation.y = steer * 0.55
-    }
+    placeCar(this.contact, telemetry ?? SPAWN, x, z, surfaceHeightAt, 0.13, step)
     if (this.brakeLightMaterial) {
       this.brakeLightMaterial.emissiveIntensity = braking > 0.08 ? 3.4 : 0.9
     }
@@ -503,55 +457,7 @@ export class RoadScene {
       this.reverseLightMaterial.emissiveIntensity = telemetry?.gear === -1 ? 2.4 : 0.04
     }
 
-    const drifting = speed > 6 && (Math.abs(slip) > 0.13 || telemetry?.handbrake)
-    for (let index = this.smoke.length - 1; index >= 0; index -= 1) {
-      const particle = this.smoke[index]
-      particle.life -= step
-      particle.sprite.position.y += step * 0.65
-      particle.sprite.scale.setScalar(2.5 + (1.25 - particle.life) * 3)
-      particle.sprite.material.opacity = clamp(particle.life / 1.25, 0, 1) * 0.55
-      if (particle.life <= 0) {
-        this.scene.remove(particle.sprite)
-        particle.sprite.material.dispose()
-        this.smoke.splice(index, 1)
-      }
-    }
-    if (drifting && step > 0) {
-      this.smokeClock += step
-      this.skidClock += step
-      if (this.smokeClock >= 0.07) {
-        this.smokeClock = 0
-        for (const side of [-1, 1]) {
-          const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
-            map: this.smokeTexture, transparent: true, depthWrite: false, opacity: 0.5,
-          }))
-          sprite.position.set(x - Math.sin(heading) * 1.55 + Math.cos(heading) * side * 0.72,
-            groundY + 0.5,
-            z + Math.cos(heading) * 1.55 + Math.sin(heading) * side * 0.72)
-          sprite.scale.setScalar(2.5)
-          this.scene.add(sprite)
-          this.smoke.push({ sprite, life: 1.25 })
-        }
-      }
-      if (this.skidClock >= 0.12) {
-        this.skidClock = 0
-        const dummy = new THREE.Object3D()
-        for (const side of [-1, 1]) {
-          const skidX = x - Math.sin(heading) * 1.5 + Math.cos(heading) * side * 0.73
-          const skidZ = z + Math.cos(heading) * 1.5 + Math.sin(heading) * side * 0.73
-          dummy.position.set(skidX, surfaceHeightAt(skidX, skidZ) + 0.17, skidZ)
-          dummy.rotation.y = -heading
-          dummy.updateMatrix()
-          this.skids.setMatrixAt(this.skidCount % 240, dummy.matrix)
-          this.skidCount += 1
-        }
-        this.skids.count = Math.min(this.skidCount, 240)
-        this.skids.instanceMatrix.needsUpdate = true
-      }
-    } else {
-      this.smokeClock = 0
-      this.skidClock = 0
-    }
+    this.tyres.update(telemetry, this.contact, step)
 
     const speedFactor = clamp(speed / 48, 0, 1)
     if (!this.orbitDragging && Math.abs(telemetry?.signedSpeed ?? speed) > 2.4) {
@@ -582,7 +488,21 @@ export class RoadScene {
     this.lookTarget.z = damp(this.lookTarget.z, z - Math.cos(heading) * lookAhead, step, lookRate)
     this.camera.lookAt(this.lookTarget)
     this.updateExhaustFlashes(step)
-    this.renderer.render(this.scene, this.camera)
+    const now = performance.now()
+    const frameMs = now - this.lastRenderAt
+    this.lastRenderAt = now
+    if (frameMs < 120) this.frameTime = this.frameTime * 0.96 + frameMs * 0.04
+    this.qualityClock += step
+    if (this.qualityClock >= 2) {
+      this.qualityClock = 0
+      const maxRatio = Math.min(window.devicePixelRatio || 1, 1.35)
+      const next = this.frameTime > 17.5
+        ? Math.max(0.7, this.pixelRatio - 0.08)
+        : this.frameTime < 9
+          ? Math.min(maxRatio, this.pixelRatio + 0.04) : this.pixelRatio
+      this.pixelRatio = next
+    }
+    drawSceneFrame(this)
   }
 
   spawnExhaustFire(intensity = 0.8) {
@@ -674,6 +594,7 @@ export class RoadScene {
     window.removeEventListener('pointerup', this.handleOrbitUp)
     window.removeEventListener('pointercancel', this.handleOrbitUp)
     this.resizeObserver?.disconnect()
+    this.tyres.dispose()
     this.scene.traverse((object) => {
       if (object.geometry && !object.userData.sharedGeometry) object.geometry.dispose()
       if (object.material) {
@@ -683,7 +604,6 @@ export class RoadScene {
         }
       }
     })
-    this.smokeTexture.dispose()
     this.flameTexture?.dispose()
     for (const flash of this.exhaustFlashes) {
       this.scene.remove(flash.object)

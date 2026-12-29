@@ -55,11 +55,13 @@ export function SelectView({ audio, muted, onToggleMute, onStart, initialSelecti
   const [suspension, setSuspension] = useState(
     () => normalizeSuspension(initial.suspension ?? DEFAULT_SUSPENSION),
   )
+  const [routeDirection, setRouteDirection] = useState(initial.routeDirection ?? 'north')
+  const [soundBank, setSoundBank] = useState(initial.soundBank ?? 'recorded')
   const [preview, setPreview] = useState({ engineId: null, aspirationId: null, active: false })
   const summaryRef = useRef(null)
 
   // Returning from a drive should show the car/model that was actually used,
-  // not reset the view to the hero and the default taxi.
+  // not reset the view to the hero and the default car.
   useEffect(() => {
     if (!initialSelection) return
     summaryRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' })
@@ -92,7 +94,7 @@ export function SelectView({ audio, muted, onToggleMute, onStart, initialSelecti
     const nextEngineId = nextCar.engines.includes(engineId) ? engineId : nextCar.defaultEngine
     setEngineId(nextEngineId)
     setAspirationId(defaultAspirationForEngine(getEngine(nextEngineId)).id)
-    if (!ALL_TRANSMISSIONS.includes(transmissionId)) {
+    if (nextCar.id !== car.id) {
       setTransmissionId(nextCar.defaultTransmission)
     }
   }
@@ -121,7 +123,7 @@ export function SelectView({ audio, muted, onToggleMute, onStart, initialSelecti
 
   const start = () => {
     audio.stopPreview()
-    onStart(car, engine, transmission, aspiration, tyre, suspension)
+    onStart(car, engine, transmission, aspiration, tyre, suspension, routeDirection, soundBank)
   }
 
   return (
@@ -140,7 +142,7 @@ export function SelectView({ audio, muted, onToggleMute, onStart, initialSelecti
           <span className="brand-tag">DRIVER SIM</span>
         </div>
         <div className="nav-actions">
-          <span className="nav-note">Two connected cities · hills, bridge and autobahn driving</span>
+          <span className="nav-note">Malaysia PLUS highway · Johor Bahru to Bukit Kayu Hitam</span>
           <button
             type="button"
             className="icon-button"
@@ -166,12 +168,10 @@ export function SelectView({ audio, muted, onToggleMute, onStart, initialSelecti
               <span className="accent-text">Pick up the city.</span>
             </h1>
             <p className="hero-copy">
-              Choose your cab, then head straight into the open world. Accept a fare on
-              the dispatch phone whenever you like, follow the live map to each pickup
-              and drop-off. Explore a roads-only, GTA V-inspired Southern California
-              world from Los Santos and Vinewood to Sandy Shores and Paleto Bay.
-              Cross the A7 River Bridge to the larger Bayview City.
-              Taxi work and free roam are the same session.
+              Drive the North–South Expressway from Johor Bahru to Bukit Kayu Hitam,
+              or take the southbound route. The whole 800 km route is bundled locally;
+              roadside scenery streams around your car. The original two-city taxi
+              world remains available as a separate mode.
             </p>
             <div className="hero-stats">
               <div>
@@ -261,7 +261,7 @@ export function SelectView({ audio, muted, onToggleMute, onStart, initialSelecti
         <aside className="configurator">
           <div className="config-summary" ref={summaryRef} style={{ '--car-color': car.color }}>
             <div className="summary-top">
-              <span className="summary-label">YOUR TAXI</span>
+              <span className="summary-label">YOUR CAR</span>
               <span className="summary-class">{car.className}</span>
             </div>
             <CarPreview3D key={car.id} car={car} />
@@ -447,13 +447,35 @@ export function SelectView({ audio, muted, onToggleMute, onStart, initialSelecti
           </section>
 
           <div className="start-panel">
+            <div className="sound-choice" role="group" aria-label="Engine sound pack">
+              <span>ENGINE SOUND</span>
+              {[
+                ['recorded', 'Recorded CC0', 'New multi-layer car recordings'],
+                ['classic', 'Classic', 'Original engine loops and synthesis'],
+              ].map(([id, title, subtitle]) => <button key={id} type="button"
+                className={soundBank === id ? 'is-active' : ''}
+                onClick={() => { setSoundBank(id); audio.setSoundBank(id) }}
+                aria-pressed={soundBank === id}>
+                <strong>{title}</strong><small>{subtitle}</small>
+              </button>)}
+            </div>
+            <div className="route-choice" role="group" aria-label="Choose map">
+              {[
+                ['north', 'PLUS Northbound', 'Johor Bahru → Bukit Kayu Hitam'],
+                ['south', 'PLUS Southbound', 'Bukit Kayu Hitam → Johor Bahru'],
+                ['city', 'Original City Shift', 'Free roam + taxi dispatch'],
+              ].map(([id, title, subtitle]) => <button key={id} type="button"
+                className={routeDirection === id ? 'is-active' : ''}
+                onClick={() => setRouteDirection(id)} aria-pressed={routeDirection === id}>
+                <strong>{title}</strong><small>{subtitle}</small>
+              </button>)}
+            </div>
             <div className="session-brief">
-              <span className="session-brief-badge">CITY SHIFT</span>
-              <strong>Free roam + taxi dispatch</strong>
+              <span className="session-brief-badge">{routeDirection === 'city' ? 'CITY SHIFT' : 'LONG DRIVE'}</span>
+              <strong>{routeDirection === 'city' ? 'Free roam + taxi dispatch' : 'North–South Expressway'}</strong>
               <small>
-                Drive Los Santos, climb the hills, cross the A7 River Bridge to
-                Bayview City and take the autobahn ring. Tune the suspension,
-                then accept fares anywhere in one continuous world.
+                {routeDirection === 'city' ? 'Drive the original two-city world and accept fares anywhere.'
+                  : 'Real route geometry, towns and elevation. Jump to a town on the map, then enjoy the drive.'}
               </small>
             </div>
 
@@ -483,11 +505,11 @@ export function SelectView({ audio, muted, onToggleMute, onStart, initialSelecti
 
             <button type="button" className="start-button" onClick={start}>
               <Play size={20} fill="currentColor" />
-              Enter the city
+              {routeDirection === 'city' ? 'Enter the city' : 'Start the journey'}
               <ChevronRight size={20} />
             </button>
             <p className="start-hint">
-              Accept jobs on the dispatch phone · WASD or arrow keys · Click or drag pedals on any device
+              {routeDirection === 'city' ? 'Accept jobs on the dispatch phone · ' : ''}WASD or arrow keys · Click or drag pedals on any device
             </p>
           </div>
         </aside>

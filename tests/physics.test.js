@@ -83,14 +83,14 @@ test('Sport to Eco does not trigger an early upshift with a held full pedal', ()
 })
 
 test('full-throttle sport shifting does not stick on the rev limiter', () => {
-  const meridian = CARS.find((car) => car.id === 'meridian-gt')
-  const car = create('v6', 'dsg', meridian)
+  const gtr = CARS.find((car) => car.id === 'nissan-gt-r')
+  const car = create('v6', 'dsg', gtr)
   car.setDriveMode('sport')
   car.selectRange('D')
 
   for (let i = 0; i < 240; i += 1) car.update(0.05, { throttle: 1 })
   assert.ok(car.gear >= 3,
-    `Meridian GT DSG should leave second gear by 12 s, stayed in ${car.gear}`)
+    `Nissan GT-R DSG should leave second gear by 12 s, stayed in ${car.gear}`)
   assert.ok(car.rpm <= ENGINES.v6.maxRpm + 1, `rpm ${car.rpm} exceeded max RPM`)
 
   for (const model of CARS) {
@@ -117,11 +117,11 @@ test('full-throttle sport shifting does not stick on the rev limiter', () => {
   }
 })
 
-test('Meridian GT V6 supercharger DSG reaches seventh and passes 320 km/h', () => {
-  const meridian = CARS.find((car) => car.id === 'meridian-gt')
+test('Nissan GT-R V6 supercharger DSG reaches seventh and passes 320 km/h', () => {
+  const gtr = CARS.find((car) => car.id === 'nissan-gt-r')
   for (const mode of ['eco', 'normal', 'sport']) {
     const vehicle = new VehiclePhysics({
-      car: meridian,
+      car: gtr,
       engine: ENGINES.v6,
       transmission: TRANSMISSIONS.dsg,
       aspiration: ASPIRATIONS.supercharger,
@@ -530,4 +530,239 @@ test('engine efficiency changes fuel consumption', () => {
   assert.ok(v8.fuelUsed > turbo.fuelUsed)
   assert.ok(estimatedFuelConsumption(ENGINES['eco-i4']) <
     estimatedFuelConsumption(ENGINES.v8))
+})
+
+test('lifting and tapping the accelerator does not ratchet D through the gears', () => {
+  for (const gearbox of ['automatic', 'dsg', 'pdk']) {
+    const car = create('inline-4', gearbox)
+    const input = new InputController()
+    const tick = () => car.update(1 / 60, input.update(1 / 60))
+    input.keys.add('KeyW')
+    for (let i = 0; i < 1800 && car.gear < 3; i++) tick()
+    assert.equal(car.gear, 3, gearbox)
+    input.keys.delete('KeyW')
+    for (let i = 0; i < 60; i++) tick()
+    assert.equal(car.gear, 3, gearbox)
+    for (let tap = 0; tap < 5; tap++) {
+      if (tap % 2) input.keys.add('KeyW')
+      else input.setTouch('throttle', 0.35)
+      for (let i = 0; i < 8; i++) tick()
+      input.keys.delete('KeyW')
+      input.setTouch('throttle', 0)
+      for (let i = 0; i < 14; i++) tick()
+      assert.equal(car.gear, 3, gearbox)
+    }
+    input.setTouch('throttle', 0.35)
+    for (let i = 0; i < 60; i++) tick()
+    assert.ok(car.gear > 3, gearbox)
+  }
+})
+
+test('fifth gear coasts at 76 km/h despite residual accelerator input', () => {
+  for (const id of ['automatic', 'pdk', 'dsg']) {
+    const car = create('inline-4', id)
+    car.speed = 76 / 3.6
+    car.gear = 5
+    car.rpm = car.rpmForSpeed(car.speed)
+    const startingRpm = car.rpm
+    car.throttle = 0.9
+    const input = new InputController()
+    input.throttle = 1
+    for (let i = 0; i < 240; i++) {
+      car.update(1 / 120, input.update(1 / 120))
+      assert.equal(car.gear, 5, id)
+    }
+    assert.ok(car.rpm < startingRpm)
+    assert.ok(car.engineBraking > 0)
+    assert.equal(car.fuelRate, 0)
+    car.update(0.05, { throttle: 0.2 })
+    assert.ok(car.fuelRate > 0)
+  }
+})
+
+test('coasting waits for low rpm, but sustained braking requests earlier downshifts', () => {
+  for (const brake of [0, 0.9]) {
+    const car = create('inline-4', 'dsg')
+    car.gear = 5
+    car.speed = 2000 / car.rpmForSpeed(1)
+    car.rpm = 2000
+    for (let i = 0; i < 120; i++) car.update(1 / 120, { brake })
+    if (brake) assert.ok(car.gear < 5)
+    else {
+      assert.equal(car.gear, 5)
+      car.speed = (car.engine.idleRpm + 200) / car.rpmForSpeed(1)
+      car.update(0.02, {})
+      assert.equal(car.gear, 4)
+      assert.ok(car.fuelRate > 0)
+    }
+  }
+})
+
+test('two-step ignition powers instruments, cranks without torque, then settles to idle', () => {
+  for (const id of ['inline-4', 'v8']) {
+    const car = create(id, 'automatic')
+    car.setIgnition(false)
+    assert.equal(car.pressIgnition(), 'powered')
+    for (let i = 0; i < 120; i++) car.update(1 / 120, { throttle: 1 })
+    assert.equal(car.rpm, 0)
+    assert.equal(car.speed, 0)
+    assert.equal(car.pressIgnition(), 'cranking')
+    for (let i = 0; i < 72; i++) car.update(1 / 120, { throttle: 1 })
+    assert.equal(car.speed, 0)
+    assert.equal(car.fuelRate, 0)
+    assert.ok(car.rpm > 180 && car.rpm < 250)
+    for (let i = 0; i < 36; i++) car.update(1 / 120, {})
+    assert.equal(car.snapshot().ignitionStage, 'running')
+    assert.ok(car.rpm > car.engine.idleRpm + 250 && car.rpm < 1600)
+    for (let i = 0; i < 240; i++) car.update(1 / 120, {})
+    assert.ok(Math.abs(car.rpm - car.engine.idleRpm) < 10)
+    assert.equal(car.pressIgnition(), 'off')
+    assert.equal(car.rpm, 0)
+  }
+})
+
+test('cancelling the starter prevents a delayed engine start', () => {
+  const car = create()
+  car.setIgnition(false)
+  car.pressIgnition()
+  car.pressIgnition()
+  car.update(0.05, {})
+  assert.equal(car.pressIgnition(), 'off')
+  for (let i = 0; i < 30; i++) car.update(0.05, {})
+  assert.equal(car.ignition, false)
+  assert.equal(car.rpm, 0)
+})
+
+test('hold to start: early release leaves power on and retries require a fresh hold', () => {
+  const car = create('inline-4', 'automatic')
+  car.setIgnition(false)
+  const input = new InputController()
+  input.onIgnition = () => car.pressIgnition()
+  input.onIgnitionRelease = () => car.releaseIgnition()
+  const key = { code: 'KeyI' }
+  const advance = (frames) => {
+    for (let i = 0; i < frames; i++) car.update(1 / 120, {})
+  }
+  input.handleKeyDown(key)
+  input.handleKeyDown({ ...key, repeat: true })
+  advance(120)
+  input.handleKeyUp(key)
+  assert.equal(car.ignitionStage, 'powered')
+  input.handleKeyDown(key)
+  advance(60)
+  input.handleKeyUp(key)
+  advance(120)
+  assert.equal(car.ignitionStage, 'powered')
+  assert.equal(car.rpm, 0)
+  input.handleKeyDown(key)
+  advance(35)
+  assert.equal(car.ignitionStage, 'cranking')
+  input.handleBlur()
+  assert.equal(car.ignitionStage, 'powered')
+  input.handleKeyDown(key)
+  advance(90)
+  input.handleKeyUp(key)
+  assert.equal(car.ignitionStage, 'running')
+})
+
+test('ABS limits pressure on hard braking while disabled brakes slide', () => {
+  const cars = [true, false].map(enabled => {
+    const car = create('inline-4', 'automatic')
+    car.setAbs(enabled)
+    car.speed = 30
+    car.gear = 5
+    for (let i = 0; i < 50; i++) car.update(0.01, { brake: 1 })
+    assert.equal(car.absActive, enabled)
+    assert.equal(car.wheelsLocked, !enabled)
+    for (let i = 0; i < 30; i++) car.update(0.01, { brake: 0.1 })
+    assert.equal(car.absActive, false)
+    assert.equal(car.wheelsLocked, false)
+    return car
+  })
+  assert.ok(cars[0].speed < cars[1].speed)
+})
+
+test('sprint records both milestones only when armed and preserves them across launches', () => {
+  const car = create('v8', 'automatic', CARS[2])
+  car.sprint.arm()
+  for (let i = 0; i < 2400; i++) car.update(1 / 120, { throttle: 1 })
+  const { sprint } = car.snapshot()
+  assert.ok(sprint.to100 > 0 && sprint.to100 < sprint.to400)
+  assert.ok(sprint.trapKmh > 100)
+  assert.equal(sprint.running, false)
+  for (let i = 0; i < 1800; i++) car.update(1 / 120, { brake: 1 })
+  assert.equal(car.sprint.armed, false)
+  assert.equal(car.sprint.to400, sprint.to400)
+  for (let i = 0; i < 60; i++) car.update(1 / 120, { throttle: 1 })
+  assert.equal(car.sprint.running, false)
+  assert.equal(car.sprint.to400, sprint.to400)
+  car.sprint.reset()
+  assert.equal(car.sprint.to100, null)
+  assert.equal(car.sprint.to400, null)
+})
+
+test('sprint ignores unarmed driving and reset cancels timing without stopping the car', () => {
+  const car = create('inline-4', 'automatic')
+  const tick = throttle => car.update(0.05, { throttle })
+  tick(1)
+  assert.equal(car.sprint.seconds, 0)
+  car.sprint.arm()
+  tick(1)
+  assert.equal(car.sprint.seconds, 0)
+  for (let i = 0; i < 50; i++) car.update(0.05, { brake: 1 })
+  assert.equal(car.sprint.seconds, 0)
+  for (let i = 0; i < 20; i++) tick(1)
+  assert.ok(car.sprint.seconds > 0)
+  const speed = car.speed
+  car.sprint.reset()
+  assert.equal(car.speed, speed)
+  tick(1)
+  assert.equal(car.sprint.seconds, 0)
+  assert.equal(car.sprint.metres, 0)
+  assert.equal(car.sprint.armed, false)
+})
+
+test('declutching lets RPM decay gradually while throttle can still rev the free engine', () => {
+  const car = create('inline-4', 'manual')
+  car.gear = 3
+  car.speed = 4000 / car.rpmForSpeed(1)
+  car.rpm = 4000
+  for (let i = 0; i < 30; i++) car.update(1 / 120, { clutch: 1 })
+  assert.ok(car.rpm > 3200 && car.rpm < 4000)
+  const beforeShift = car.rpm
+  assert.equal(car.shiftUp().ok, true)
+  car.update(1 / 120, { clutch: 1 })
+  assert.ok(beforeShift - car.rpm < 30)
+  for (let i = 0; i < 300; i++) car.update(1 / 120, { clutch: 1 })
+  assert.ok(car.rpm < car.engine.idleRpm + 30)
+  for (let i = 0; i < 60; i++) car.update(1 / 120, { clutch: 1, throttle: 1 })
+  assert.ok(car.rpm > 4000)
+})
+
+test('a continuous first press starts the engine; tapping still supports two steps', () => {
+  const car = create('inline-4', 'automatic')
+  car.setIgnition(false)
+  const hold = frames => {
+    for (let i = 0; i < frames; i++) car.update(1 / 120, { ignitionHeld: true })
+  }
+  car.pressIgnition()
+  hold(15)
+  assert.equal(car.ignitionStage, 'powered')
+  hold(25)
+  assert.equal(car.ignitionStage, 'cranking')
+  hold(80)
+  car.releaseIgnition()
+  assert.equal(car.ignitionStage, 'running')
+  car.pressIgnition()
+  hold(140)
+  assert.equal(car.ignitionStage, 'off')
+  car.releaseIgnition()
+  car.pressIgnition()
+  hold(12)
+  car.releaseIgnition()
+  for (let i = 0; i < 150; i++) car.update(1 / 120, {})
+  assert.equal(car.ignitionStage, 'powered')
+  assert.equal(car.pressIgnition(), 'cranking')
+  hold(90)
+  assert.equal(car.ignitionStage, 'running')
 })

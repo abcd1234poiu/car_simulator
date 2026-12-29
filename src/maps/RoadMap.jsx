@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useLayoutEffect, useRef } from 'react'
 import {
   BRIDGE, DISTRICTS, ROAD_SEGMENTS, WATERWAY, WORLD_BOUNDS, cityLabelAt,
   nearestRoad, streetRoute,
@@ -200,7 +200,7 @@ export function RoadMap({ telemetry, ticket, status = 'available', variant = 'hu
   destination = null, onPickDestination }) {
   const canvasRef = useRef(null)
   const viewRef = useRef(null)
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!canvasRef.current) return
     viewRef.current = drawMap(canvasRef.current, { telemetry, ticket, status, variant, destination })
   }, [telemetry, ticket, status, variant, destination])

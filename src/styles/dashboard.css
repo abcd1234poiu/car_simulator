@@ -262,60 +262,41 @@
   }
 }
 
-.dash-pedals {
-  display: flex;
-  gap: 13px;
-  align-items: flex-end;
-  margin-top: 2px;
-}
-
-.pedal {
-  display: flex;
+.dash-ignition {
+  display: inline-flex;
   align-items: center;
-  gap: 5px;
-}
-
-.pedal-label {
-  font-family: var(--font-mono);
-  font-size: 7.5px;
-  letter-spacing: 0.06em;
-  color: var(--muted-2);
-}
-
-.pedal-track {
-  display: flex;
-  align-items: flex-end;
-  width: 6px;
-  height: 34px;
-  border-radius: 3px;
-  background: rgba(255, 255, 255, 0.08);
+  justify-content: center;
+  gap: 7px;
+  position: relative;
   overflow: hidden;
+  min-height: 42px;
+  min-width: 136px;
+  padding: 0 10px;
+  border-radius: 24px;
+  border: 1px solid currentColor;
+  background: linear-gradient(#1b2733, #091018);
+  color: #dae5ee;
+  font: 700 10px var(--font-mono);
+  text-transform: uppercase;
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  -webkit-touch-callout: none;
 }
-
-.pedal-fill {
-  width: 100%;
-  height: 100%;
-  transform-origin: bottom;
-  transition: transform 0.09s linear;
+.dash-ignition kbd { font: inherit; padding: 1px 4px; border: 1px solid #ffffff45; border-radius: 4px; }
+.dash-ignition[data-stage="powered"],
+.dash-ignition[data-stage="cranking"] { color: #ffd383; }
+.dash-ignition[data-stage="running"] { color: #83edbb; }
+.dash-ignition[data-stage="cranking"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 3px;
+  background: currentColor;
+  transform-origin: left;
+  animation: starter-progress 680ms linear both;
 }
-
-.pedal-throttle .pedal-fill {
-  background: linear-gradient(180deg, #6df6e2, #19a38f);
-}
-
-.pedal-brake .pedal-fill {
-  background: linear-gradient(180deg, #ff7a85, #b8111f);
-}
-.pedal-clutch .pedal-fill {
-  background: linear-gradient(180deg, #b8c6ff, #5966bf);
-}
-
-.pedal-value {
-  font-family: var(--font-mono);
-  font-size: 8px;
-  width: 16px;
-  color: var(--muted-2);
-}
+@keyframes starter-progress { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 
 .dash-stats {
   display: flex;
@@ -405,10 +386,6 @@
     font-size: 42px;
   }
 
-  .dash-pedals {
-    margin-top: 0;
-  }
-
   .shift-light {
     width: 11px;
     height: 3px;
@@ -460,14 +437,6 @@
   .shift-light {
     width: 8px;
     height: 3px;
-  }
-
-  .dash-pedals {
-    gap: 8px;
-  }
-
-  .pedal-track {
-    height: 26px;
   }
 
   .dash-stats {
@@ -585,3 +554,60 @@
     padding: 1px 3px;
   }
 }
+
+.dash-panel { min-width: 0; padding-left: 12px; border-left: 1px solid var(--line); }
+.dash-panel .dash-stats { width: 100%; min-width: 0; padding: 0; border: none; gap: 5px; }
+.dash-tabs { display: flex; gap: 4px; margin-bottom: 6px; }
+.dash-tabs button {
+  flex: 1;
+  cursor: pointer;
+  padding: 6px 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: #b8c7d4;
+  background: #ffffff0b;
+  text-transform: uppercase;
+  font: 700 10px var(--font-mono);
+  letter-spacing: .1em;
+}
+.dash-tabs button[aria-pressed="true"] { background: #153939; color: #7ff6dc; border-color: #39716a; }
+.dyno { font: 600 11px var(--font-mono); color: white; }
+.dyno-live { display: flex; justify-content: space-between; }
+.dyno-torque { color: #4ae5d0; }
+.dyno-power { color: #ffb45e; }
+.dyno svg { display: block; width: 100%; max-height: 110px; margin: 4px auto 0; }
+.dyno text { fill: #bbcad7; font: 10px var(--font-mono); }
+.dyno polyline { stroke: currentColor; stroke-width: 2; fill: none; }
+.dyno circle { fill: currentColor; stroke: #09151d; }
+.dyno-key { text-align: center; color: #b7c8d4; font-size: 9px; }
+@media (min-width: 1181px) {
+  .dashboard { grid-template-columns: minmax(126px, 1fr) minmax(0, 3fr) 260px; }
+  .dash-panel .dash-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 16px 6px; }
+}
+@media (max-width: 860px) {
+  .dash-panel { padding: 0; border: none; }
+  .dyno { max-width: 300px; margin: auto; }
+  .dyno svg { max-height: 88px; }
+}
+.dyno-peaks { display: grid; grid-template-columns: auto 1fr 1fr; font-size: 10px; gap: 3px; color: #b7c8d4; }
+.dyno-peaks div { display: contents; }
+.dyno-peaks span { text-align: right; }
+.dyno-peaks span:first-child { text-align: left; }
+.sprint-panel { display: grid; gap: 10px; font: 600 12px var(--font-mono); color: #c3d4e3; }
+.sprint-panel div { display: flex; justify-content: space-between; align-items: center; }
+.sprint-panel div:first-child { color: var(--accent); font-size: 11px; }
+.sprint-panel strong { color: white; font-size: 15px; }
+.sprint-panel progress { width: 100%; height: 6px; accent-color: var(--accent); }
+.sprint-actions { gap: 5px; }
+.sprint-actions span { margin-right: auto; }
+.sprint-actions button {
+  padding: 7px 9px;
+  border: 1px solid #ffffff36;
+  border-radius: 6px;
+  background: #ffffff0e;
+  color: white;
+  font: inherit;
+  cursor: pointer;
+}
+.sprint-actions button:first-of-type { background: var(--accent); color: #04120f; }
+.sprint-actions button:disabled { opacity: .45; cursor: default; }

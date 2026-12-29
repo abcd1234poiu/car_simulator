@@ -1,8 +1,10 @@
 # Metro Cab
 
 A browser driving and taxi simulator built with React, Three.js and Web Audio.
-The active world is an original Southern California-inspired map. It is not a
-one-to-one copy or data extracted from GTA V.
+The default drive is a locally bundled, simplified northbound or southbound
+Malaysia PLUS North–South Expressway journey. The original Southern
+California-inspired taxi world remains selectable as **Original City Shift**.
+The city map is not a one-to-one copy or data extracted from GTA V.
 
 ## Run
 
@@ -12,6 +14,28 @@ npm run dev
 ```
 
 Use `npm run lint`, `npm test` and `npm run build` to validate changes.
+
+## Malaysia PLUS highway routes
+
+- Choose **PLUS Northbound** (Johor Bahru → Bukit Kayu Hitam) or **PLUS
+  Southbound** (reverse direction) on the fleet screen. Each route is about
+  805 km, with real route geometry, elevation samples and named exits.
+- The route data is bundled in `src/maps/data/{north,south}.json`, so the drive
+  does not fetch the route at runtime. These files are 80 m samples of the
+  publicly served [Berkelana](https://kelana.ridhuandaud.my/) OSM/SRTM-derived
+  route packs; the original scenery assets are **not** copied.
+  See [data attribution and licence](DATA_LICENSE.md).
+- The 3D scene builds only a roughly 3.6 km road/terrain window around the car,
+  with instanced palms, shared road meshes and a floating local origin. It does
+  not render the full country at once. A full-route map and named teleport
+  points are available from the map button.
+- Vehicle physics uses fixed 120 Hz steps and rendering follows the display
+  refresh rate, with render interpolation between steps. The highway HUD displays
+  measured FPS. Rendering uses detailed car models when available and adapts
+  resolution to frame time.
+- Existing car models, engine sound, gearbox, tyres, suspension and controls
+  are preserved. Highway driving is free roam; taxi dispatch is still in the
+  original city mode.
 
 ## Replacement road world
 
@@ -43,9 +67,7 @@ Use `npm run lint`, `npm test` and `npm run build` to validate changes.
   with traction control off.
 - Eco retains gentler part-pedal response, but a fully pressed accelerator now
   requests full engine output and the same high-RPM shift schedule as Sport
-  instead of forcing an immediate RPM drop. The supercharged Meridian GT V6
-  DSG can reach seventh gear and exceed 320 km/h on a long straight; the speed
-  gauge has no 320 km/h red zone or fixed physics speed cap. Steering has a
+  instead of forcing an immediate RPM drop. Steering has a
   progressive speed-sensitive ratio and
   quicker return-to-center.
 - Spring stiffness and absorber damping can be tuned before or during a drive,
@@ -71,9 +93,12 @@ Use `npm run lint`, `npm test` and `npm run build` to validate changes.
 - Car models include sloped glazing, window seals, windshield wipers, projector
   lamps, door seams, detailed wheels and body motion over changing road grades.
   The selection-screen 3D preview uses the same model as the driving scene.
-- Meridian GT has a reference-inspired long-hood grand-tourer treatment: a
-  brighter yellow finish, rounded vertical grille, swept lamps, front-fender
-  vents and fine multi-spoke alloys (without licensed badges or assets).
+- The fleet includes the Perodua Myvi, Honda Civic Type R and BMW M4 CSL
+  as GLBs, plus original procedural approximations of the Ford Mustang GT
+  and Nissan GT-R (R35). Engine curves and gearbox options are simulator
+  tunes, not exact factory specifications. References:
+  [Ford](https://media.ford.com/content/dam/fordmedia/North%20America/US/product/2018/mustang/18-mustang.pdf),
+  [Nissan](https://usa.nissannews.com/en-US/releases/us-2017-nissan-gt-r-press-kit).
 - Exhaust pops and bangs now produce a brief, subtle tailpipe flash and a short
   orange light pulse instead of a large fireball. They are tied to real driving
   conditions: hard high-RPM upshifts, performance downshifts and sustained
@@ -108,7 +133,7 @@ Use `npm run lint`, `npm test` and `npm run build` to validate changes.
 | A / D / ← / → | Steer |
 | Space | Handbrake |
 | Drag the 3D view | Orbit/look around the car; the chase camera recentres automatically once you drive |
-| I | Ignition |
+| I | Hold for about 1 s to start directly, or tap for dash power and then hold for 0.7 s to start. Release early to cancel. Tap again to stop. |
 | U | Refuel the car |
 | G | Automatic/manual gearbox mode |
 | V / N / F | Reverse/neutral/drive range |
@@ -124,6 +149,15 @@ The full map lets you click a road to set a destination and teleport there.
 ## Audio attribution
 
 Engine sample loops are from [“racing car engine sound loops” by domasx2](https://opengameart.org/content/racing-car-engine-sound-loops), released under CC0 / public domain. The game pitch-shifts them to follow RPM; other transients are synthesized at runtime.
+
+The default **Recorded CC0** sound bank adds loop-optimized car recordings by
+FreeCarSoundsGaming: [Muscle Idle](https://freesound.org/people/FreeCarSoundsGaming/sounds/535038/),
+[Revving](https://freesound.org/people/FreeCarSoundsGaming/sounds/535041/) and
+[Revving 2](https://freesound.org/people/FreeCarSoundsGaming/sounds/535040/).
+Four-cylinder cars use ["car idle" by seth-m](https://freesound.org/people/seth-m/sounds/269771/)
+for their idle layer. All four source pages mark these sounds CC0. The bundled MP3s are Freesound's public
+high-quality previews. The older sound bank remains selectable as **Classic**
+on the fleet screen.
 
 ## 3D model attribution
 

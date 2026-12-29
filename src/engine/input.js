@@ -51,6 +51,7 @@ export class InputController {
     this.onDriveMode = handlers.onDriveMode ?? null
     this.onTractionControl = handlers.onTractionControl ?? null
     this.onIgnition = handlers.onIgnition ?? null
+    this.onIgnitionRelease = handlers.onIgnitionRelease ?? null
     this.onRefuel = handlers.onRefuel ?? null
     target.addEventListener('keydown', this.handleKeyDown)
     target.addEventListener('keyup', this.handleKeyUp)
@@ -123,10 +124,12 @@ export class InputController {
   }
 
   handleKeyUp(event) {
+    if (event.code === 'KeyI') this.onIgnitionRelease?.()
     this.keys.delete(event.code)
   }
 
   handleBlur() {
+    this.onIgnitionRelease?.()
     this.keys.clear()
     this.touch = { throttle: 0, brake: 0, clutch: 0, steer: 0, handbrake: false }
   }
@@ -165,6 +168,7 @@ export class InputController {
       Math.abs(wantSteer) < Math.abs(this.steer) ? 20 : 15)
 
     return {
+      pedalDemand: wantThrottle,
       throttle: this.throttle,
       brake: this.brake,
       clutch: this.clutch,

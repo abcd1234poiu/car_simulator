@@ -38,8 +38,8 @@ test('every configured body style builds a finite, detailed 3D car', () => {
   }
 })
 
-test('Meridian GT has the reference-inspired front and side details', () => {
-  const gt = createCarModel(CARS.find((car) => car.id === 'meridian-gt'))
+test('Nissan GT-R has the reference-inspired front and side details', () => {
+  const gt = createCarModel(CARS.find((car) => car.id === 'nissan-gt-r'))
   for (const detail of ['gt-grille', 'gt-grille-frame', 'gt-swept-headlight',
     'gt-side-vent']) {
     assert.ok(gt.group.getObjectByName(detail), `${detail} exists`)

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { drivingNoiseLevels, engineSampleLevel } from '../src/engine/audio.js'
+import { drivingNoiseLevels, engineSampleLevel, recordedEngineMix } from '../src/engine/audio.js'
 
 globalThis.sampleRate = 48000
 globalThis.AudioWorkletProcessor = class {
@@ -80,4 +80,17 @@ test('tyre and wind layers grow with speed and rough ground', () => {
   assert.ok(town.tyre > stopped.tyre)
   assert.ok(highway.wind > town.wind)
   assert.ok(drivingNoiseLevels(55, true).tyre > town.tyre)
+})
+
+test('recorded engine bank blends idle, mid and high loops with RPM and load', () => {
+  const idle = recordedEngineMix(850, 0, 850, 7500)
+  const cruise = recordedEngineMix(3300, 0.3, 850, 7500)
+  const fast = recordedEngineMix(6900, 1, 850, 7500)
+  assert.ok(idle.gains[0] > idle.gains[2])
+  assert.ok(cruise.gains[1] > idle.gains[1])
+  assert.ok(fast.gains[2] > cruise.gains[2])
+  for (const mix of [idle, cruise, fast]) {
+    assert.ok(mix.gains.every((gain) => Number.isFinite(gain) && gain >= 0 && gain <= 1))
+    assert.ok(mix.rates.every((rate) => Number.isFinite(rate) && rate > 0))
+  }
 })

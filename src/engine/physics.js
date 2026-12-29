@@ -1,10 +1,11 @@
+import { Sprint } from './sprint.js'
 /**
  * Longitudinal + lateral vehicle simulation.
  * Units are SI: metres, seconds, kilograms, newtons, radians.
  */
 
 import { roadCenter, roadWidth } from '../maps/road.js'
-import { surfaceSlopeAlong } from '../maps/roadWorld.js'
+import { surfaceSlopeAlong as citySurfaceSlopeAlong } from '../maps/roadWorld.js'
 import {
   DEFAULT_TYRE,
   TYRES,
@@ -44,6 +45,8 @@ export const lerp = (a, b, t) => a + (b - a) * t
 
 const approach = (current, target, dt, rate) =>
   current + (target - current) * (1 - Math.exp(-rate * dt))
+
+export const horsepower = (torqueNm, rpm) => torqueNm * rpm / 9549 * 1.34102
 
 export function torqueAtRpm(engine, rpm) {
   const curve = engine.torqueCurve
@@ -101,6 +104,12 @@ export class VehiclePhysics {
     this.preselectedGear = this.transmission.kind === 'dual-clutch' ? 2 : null
     this.driveMode = 'normal'
     this.tractionControl = true
+    this.absEnabled = true
+    this.absActive = false
+    this.wheelsLocked = false
+    this.sprint = new Sprint()
+    this.peakTorque = { value: 0, rpm: 0 }
+    this.peakPower = { value: 0, rpm: 0 }
     this.gearboxMode = this.transmission.type === 'manual' ? 'M' : 'D'
     this.cvtRatio = this.transmission.gearRatios[0]
     this.boost = 0
@@ -115,6 +124,11 @@ export class VehiclePhysics {
     this.offRoad = false
     this.engineBraking = 0
     this.ignition = true
+    this.engineTorqueNm = 0
+    this.ignitionStage = 'running'
+    this.powerHold = 0
+    this.crankTime = 0
+    this.startFlare = 0
     this.tyreWear = 0
     this.tyreSlip = 0
     this.effectiveGrip = this.baseGrip
@@ -129,6 +143,7 @@ export class VehiclePhysics {
     this.impact = 0
     this.limiter = false
     this.shiftCooldown = 0
+    this.upshiftHold = 0
     this.shiftTimer = 0
     this.shiftTransfer = 1
     this.shiftEvent = null
@@ -143,9 +158,33 @@ export class VehiclePhysics {
     return this.fuel
   }
 
+  releaseIgnition() {
+    this.powerHold = 0
+    if (this.ignitionStage !== 'cranking') return false
+    this.ignitionStage = 'powered'
+    this.crankTime = 0
+    this.rpm = 0
+    return true
+  }
+
+  pressIgnition() {
+    if (this.ignitionStage === 'off') {
+      this.ignitionStage = 'powered'
+    } else if (this.ignitionStage === 'powered') {
+      if (!this.fuelStarved) this.ignitionStage = 'cranking'
+    } else {
+      this.setIgnition(false)
+    }
+    return this.ignitionStage
+  }
+
   setIgnition(on) {
     const next = Boolean(on)
-    if (this.ignition === next) return next
+    this.ignitionStage = next ? 'running' : 'off'
+    this.powerHold = 0
+    this.crankTime = 0
+    this.startFlare = 0
+    this.engineTorqueNm = 0
     this.ignition = next
     if (!next) {
       this.throttle = 0
@@ -156,7 +195,8 @@ export class VehiclePhysics {
       this.pendingShiftEvent = null
       this.kickdownArmed = true
     } else {
-      this.rpm = this.engine.idleRpm + 420
+      this.startFlare = 1
+      this.rpm = this.engine.idleRpm
       this.shiftCooldown = 0.15
     }
     return next
@@ -201,6 +241,7 @@ export class VehiclePhysics {
         this.rpmForSpeed(this.speed, this.gear) > this.engine.redline * 0.75) this.gear += 1
     }
     this.shiftTimer = 0
+    this.upshiftHold = 0
     this.shiftCooldown = 0.12
     this.shiftEvent = null
     this.pendingShiftEvent = null
@@ -263,6 +304,7 @@ export class VehiclePhysics {
       (this.transmission.kind === 'dual-clutch' && targetGear !== this.preselectedGear
         ? this.transmission.unpreparedShiftDelay ?? 0 : 0)
     this.gear = targetGear
+    this.upshiftHold = 0
     this.shiftTimer = duration
     this.shiftCooldown = duration + (this.transmission.kind === 'torque-converter' ? 0.12 : 0.06)
     this.shiftTransfer = (this.transmission.shiftTorqueTransfer ?? 0.3) *
@@ -272,6 +314,12 @@ export class VehiclePhysics {
     if (this.transmission.kind === 'dual-clutch') {
       this.preselectedGear = clamp(this.gear + (direction === 'up' ? 1 : -1), 1, this.gearCount)
     }
+  }
+
+  setAbs(enabled) {
+    this.absEnabled = Boolean(enabled)
+    this.absActive = false
+    this.wheelsLocked = false
   }
 
   setTractionControl(enabled) {
@@ -340,6 +388,15 @@ export class VehiclePhysics {
 
   update(dt, controls = {}) {
     const step = clamp(dt, 0.001, MAX_STEP)
+    // A short tap leaves the dash powered. A continuous first press
+    // advances to the same starter sequence as a second press.
+    if (this.ignitionStage === 'powered') {
+      this.powerHold = controls.ignitionHeld ? this.powerHold + step : 0
+      if (this.powerHold >= 0.25 && !this.fuelStarved) this.pressIgnition()
+    } else if (this.ignitionStage === 'cranking') {
+      this.crankTime += step
+      if (this.crankTime >= 0.68) this.setIgnition(true)
+    }
     const engineOn = this.ignition !== false && !this.fuelStarved
     const throttleTarget = engineOn ? clamp(controls.throttle ?? 0, 0, 1) : 0
     const brakeTarget = clamp(controls.brake ?? 0, 0, 1)
@@ -416,6 +473,13 @@ export class VehiclePhysics {
     if (this.transmission.type !== 'manual' || this.clutch < 0.5) {
       rpmTarget = Math.max(rpmTarget, wheelRpm)
     }
+    // A short unloaded flare, independent of pedal torque. Let the same
+    // simulated RPM drive the tachometer and the engine sound.
+    if (this.startFlare > 0) {
+      const extraRpm = this.engine.cylinders >= 6 ? 680 : 520
+      rpmTarget = Math.max(rpmTarget, this.engine.idleRpm + extraRpm * this.startFlare)
+      this.startFlare = Math.max(0, this.startFlare - step / 1.45)
+    }
     rpmTarget = clamp(rpmTarget, this.engine.idleRpm, this.engine.maxRpm)
     if (!engineOn) rpmTarget = 0
     const rpmResponse = this.shiftTimer > 0
@@ -424,22 +488,39 @@ export class VehiclePhysics {
         (this.transmission.type !== 'manual' || this.clutch < 0.5)
         ? 19
         : 9
-    this.rpm = approach(this.rpm, rpmTarget, step, rpmResponse)
+    // With the clutch open, flywheel inertia governs coast-down. A gear
+    // selection alone cannot pull the free engine to the new wheel RPM.
+    const unloaded = this.transmission.type === 'manual' && (this.clutch >= 0.5 || this.gear === 0)
+    if (unloaded && rpmTarget < this.rpm) {
+      const fallRate = this.engine.cylinders >= 6 ? 2350 : 2750
+      this.rpm = Math.max(this.rpm - fallRate * step, approach(this.rpm, rpmTarget, step, 3.3))
+    } else {
+      this.rpm = approach(this.rpm, rpmTarget, step, rpmResponse)
+    }
     if (engineOn) {
       this.rpm = clamp(this.rpm, this.engine.idleRpm, this.engine.maxRpm)
     } else {
-      this.rpm = 0
+      this.rpm = this.ignitionStage === 'cranking'
+        ? Math.min(1, this.crankTime / 0.14) * (215 + 24 * Math.sin(this.crankTime * 45)) : 0
       this.boost = 0
       this.limiter = false
     }
 
     this.limiter = this.rpm >= this.engine.redline - 40
 
+    // Use the driver's pedal for shift intent, not the trailing torque response.
+    // A release cancels the request immediately, even between two quick taps.
+    const pedal = clamp(controls.pedalDemand ?? throttleTarget, 0, 1)
+    const driving = engineOn && this.gear > 0 && (this.gearboxMode === 'D' ||
+      (this.transmission.type === 'manual' && this.pilot?.mode === 'auto'))
+    this.upshiftHold = driving && pedal > 0.08 && brakeTarget < 0.1 && !handbrake && this.shiftTimer <= 0
+      ? Math.min(1, this.upshiftHold + step) : 0
+
     // --- Automatic shifting ------------------------------------------------
-    if (engineOn && this.gear > 0 && this.gearboxMode === 'D' && this.transmission.type !== 'cvt' && this.shiftCooldown <= 0) {
+    if (driving && this.transmission.type !== 'cvt' && this.shiftCooldown <= 0) {
       // Shift points depend on pedal demand: gentle cruising short-shifts, while
       // wide-open throttle holds a gear near its performance shift point.
-      const demand = Math.max(this.throttle, throttleTarget) ** 2.1
+      const demand = Math.max(this.throttle, throttleTarget, pedal) ** 2.1
       // At full pedal, all drive modes hold the same performance shift point.
       // The early Eco upshift remains for gentle driving only.
       const shiftFactor = lerp(mode.shift, Math.max(mode.shift, DRIVE_MODES.sport.shift), fullPedal)
@@ -462,18 +543,29 @@ export class VehiclePhysics {
       const overdriveReady = this.gear === this.gearCount - 1 &&
         throttleTarget > 0.85 && this.rpm >= this.engine.redline * 0.9 &&
         nextDriveForce > roadLoad * 1.02
-      const wantsKickdown = throttleTarget >=
+      // Cruise pedal corrections aren't driver kickdown requests. Keep the
+      // current ratio unless sustained demand, lugging or the limiter requires it.
+      const assist = this.pilot && this.pilot.mode !== 'off' ? this.pilot : null
+      const wantsKickdown = (!assist || (assist.highDemand > 3 && assist.acceleration < 0.35 && !assist.shiftHold)) &&
+        brakeTarget < 0.1 && !handbrake && Math.min(pedal, throttleTarget) >=
         (this.transmission.kickdownThreshold ?? 0.85) && this.kickdownArmed
-      const hasRealThrottle = throttleTarget > 0.08 || this.throttle > 0.08
+      // Require a sustained cruise request after each shift. Near redline
+      // allow a powered shift without waiting for the cruise timer.
+      const readyToUpshift = this.upshiftHold >= 0.45 ||
+        (this.upshiftHold > 0 && (this.rpm >= this.engine.redline - 50 || pedal >= 0.9 && throttleTarget >= 0.85))
       const upshiftHysteresis = 170 + (this.transmission.kind === 'dual-clutch' ? 80 : 0)
       // The hysteresis can push the trigger above the redline (and in Sport
       // beyond the RPM the car can actually reach in gear), which leaves the
       // car bouncing off the limiter without shifting. Cap it just below the
       // limiter so every car/gearbox upshifts at the redline.
-      const upshiftRpm = Math.min(upRpm + upshiftHysteresis, this.engine.redline - 60)
+      // The manual limiter feathers torque 500 RPM early. Auto Drive must
+      // shift before the soft cut, especially on grades in low-power cars.
+      const margin = this.transmission.type === 'manual' ? 520 : 60
+      const upshiftRpm = Math.min(upRpm + upshiftHysteresis, this.engine.redline - margin)
       const atRevLimit = this.rpm >= this.engine.redline - 50
       if (wantsKickdown || this.sportDownshiftPending) {
-        const targetGear = this.bestKickdownGear(!wantsKickdown)
+        const preferred = this.bestKickdownGear(!wantsKickdown)
+        const targetGear = assist && wantsKickdown ? Math.max(this.gear - 1, preferred) : preferred
         if (wantsKickdown) this.kickdownArmed = false
         this.sportDownshiftPending = false
         if (targetGear < this.gear) {
@@ -481,16 +573,25 @@ export class VehiclePhysics {
         }
       }
       if (!this.shiftEvent && this.gear < this.gearCount &&
-        hasRealThrottle && nextGearViable &&
+        readyToUpshift && nextGearViable &&
+        (!assist?.shiftHold || this.rpm >= this.engine.redline * 0.82) &&
         (this.rpm > upshiftRpm || atRevLimit || overdriveReady)) {
         this.beginShift(this.gear + 1, 'up')
-      } else if (!this.shiftEvent &&
-        (this.rpm < downRpm * 0.94 ||
-          (this.brake > 0.3 && this.rpm < this.engine.redline *
-            (this.driveMode === 'sport' ? 0.48 : 0.34))) &&
-        this.gear > 1 &&
-        this.speed > 1.5 &&
-        this.throttle < 0.72 &&
+      }
+
+      // On lift the wheels drive the engine. Ignore residual throttle and
+      // shift only near idle, unless the driver is actively braking.
+      const coastRpm = this.engine.idleRpm +
+        (this.driveMode === 'sport' ? 650 : this.driveMode === 'eco' ? 220 : 350)
+      const brakeDemand = clamp((Math.min(brakeTarget, this.brake) - 0.12) / 0.6, 0, 1)
+      const brakeRpm = lerp(coastRpm, this.engine.redline *
+        (this.driveMode === 'sport' ? 0.48 : 0.34), brakeDemand)
+      const pulling = this.upshiftHold >= 0.2 && pedal >= 0.12 && pedal < 0.72
+      const lowerGearRpm = assist && brakeTarget < 0.35
+        ? (assist.highDemand > 1 && !assist.shiftHold ? downRpm * 0.9 : coastRpm)
+        : pulling ? Math.max(coastRpm, downRpm * 0.94) : brakeRpm
+      if (!this.shiftEvent && wheelRpm < lowerGearRpm &&
+        this.gear > 1 && this.speed > 1.5 &&
         this.rpmForSpeed(this.speed, this.gear - 1) < this.engine.redline * 0.86 &&
         (this.gear > 2 || this.speed < 5)
       ) {
@@ -506,7 +607,7 @@ export class VehiclePhysics {
       this.beginShift(this.gear - 1, 'down')
     }
 
-    if (this.shiftEvent && this.transmission.type !== 'cvt') {
+    if (this.shiftEvent && !unloaded && this.transmission.type !== 'cvt') {
       this.rpm = approach(this.rpm,
         clamp(this.rpmForSpeed(this.speed), this.engine.idleRpm, this.engine.maxRpm),
         step, this.transmission.shiftRpmRate ?? 16)
@@ -526,7 +627,24 @@ export class VehiclePhysics {
     engineTorque *= aspirationFactorAtRpm(this.aspiration, this.rpm, this.engine.redline) /
       aspirationFactorAtRpm(this.baseAspiration, this.rpm, this.engine.redline)
     if (this.gear === -1) engineTorque *= 0.55
-    if (this.limiter) engineTorque *= 0.12
+    if (this.transmission.type === 'manual' && this.gear > 0 && this.clutch < 0.5) {
+      // A hard on/off cut makes the Civic's short first gear repeatedly jump
+      // between full acceleration and zero acceleration near 7,000 rpm.
+      // Feather torque over the final 500 rpm instead; the driver still has
+      // to shift, but approaching the limit no longer shakes the car.
+      const limitStart = this.engine.redline - 500
+      const limitEnd = this.engine.redline - 20
+      const limitFraction = clamp((wheelRpm - limitStart) / (limitEnd - limitStart), 0, 1)
+      const smoothCut = limitFraction * limitFraction * (3 - 2 * limitFraction)
+      engineTorque *= 1 - smoothCut
+    } else if (this.limiter) engineTorque *= 0.12
+    // Positive crank output, before clutch transfer and final drive.
+    this.engineTorqueNm = engineOn ? engineTorque : 0
+    const hp = horsepower(this.engineTorqueNm, this.rpm)
+    if (hp > this.peakPower.value) this.peakPower = { value: hp, rpm: Math.round(this.rpm) }
+    if (this.engineTorqueNm > this.peakTorque.value) {
+      this.peakTorque = { value: this.engineTorqueNm, rpm: Math.round(this.rpm) }
+    }
     if (this.shiftTimer > 0) engineTorque *= this.shiftTransfer
     let driveForce = (engineTorque * gearRatio * DRIVETRAIN_EFFICIENCY) / this.car.wheelRadius
     const clutchBite = this.transmission.type === 'manual'
@@ -562,7 +680,9 @@ export class VehiclePhysics {
     const engineBrakeTorque = engineOn
       ? displacement * (12 + 32 * rpmLoad) * closedThrottle
       : 0
-    const clutchFactor = this.transmission.type === 'manual' ? 1 - this.clutch : 1
+    // Unload the automatic clutch progressively as the engine approaches idle.
+    const clutchFactor = this.transmission.type === 'manual' ? 1 - this.clutch
+      : clamp((wheelRpm - this.engine.idleRpm) / 450, 0, 1)
     const shiftFactor = this.shiftTimer > 0
       ? (this.transmission.shiftTorqueTransfer ?? 0.3) : 1
     const engineBrakeForce = this.gear !== 0 && Math.abs(this.speed) > 1.2
@@ -572,10 +692,19 @@ export class VehiclePhysics {
     const engineBrakeAcceleration = engineBrakeForce / this.car.mass
     this.engineBraking = engineBrakeAcceleration
 
-    const brakingForce = this.brake * 9.6 + engineBrakeAcceleration
+    // Aggregate tyre model: modulate service brake pressure near peak grip.
+    // Locked tyres slide with less grip and lose most steering authority.
+    const brakeLimit = availableGrip / this.car.mass
+    const requested = this.brake * 12 + engineBrakeAcceleration
+    const lockRisk = this.brake > 0.05 && Math.abs(this.speed) > 1.5 && requested > brakeLimit
+    this.absActive = lockRisk && this.absEnabled
+    this.wheelsLocked = lockRisk && !this.absEnabled
+    const pressure = this.absActive ? 0.96 + 0.04 * Math.cos(this.elapsed * 24 * Math.PI)
+      : this.wheelsLocked ? 0.72 : 1
+    const brakingForce = Math.min(requested, brakeLimit * pressure)
     let slopeAcceleration = 0
     if (typeof this.x === 'number' && typeof this.z === 'number') {
-      const slope = surfaceSlopeAlong(this.x, this.z, this.heading)
+      const slope = (this.world?.surfaceSlopeAlong ?? citySurfaceSlopeAlong)(this.x, this.z, this.heading)
       slopeAcceleration = G * slope / Math.sqrt(1 + slope * slope)
     }
     let stoppingAcceleration = resistance / this.car.mass + brakingForce +
@@ -586,7 +715,7 @@ export class VehiclePhysics {
     }
     this.mechanicalShock = Math.max(0, this.mechanicalShock - step * 2.6)
 
-    const slipAmount = Math.abs(this.lateralVelocity || 0) +
+    const slipAmount = (this.wheelsLocked ? 6 : 0) + Math.abs(this.lateralVelocity || 0) +
       (this.tractionLimited ? 2.5 : 0) +
       (handbrake ? 5 : 0) +
       this.brake * Math.abs(this.speed) * 0.01
@@ -599,7 +728,9 @@ export class VehiclePhysics {
       1,
     )
 
+    const before = this.speed
     this.integrateMotion(step, driveForce, stoppingAcceleration, handbrake)
+    this.sprint.update(step, before, this.speed, engineOn && this.gear > 0)
 
     // Fuel flow is estimated from engine displacement, RPM and load. It is
     // deliberately generous enough that a tank lasts a normal play session,
@@ -613,7 +744,10 @@ export class VehiclePhysics {
     const efficiency = this.engine.fuelEfficiency ?? 1
     const idleFlow = (0.35 + fuelDisplacement * 0.26) * efficiency
     const fullFlow = (fuelDisplacement * 28 + (forced ? 10 : 0)) * efficiency
-    this.fuelRate = engineOn
+    // Deceleration fuel cut only while the wheels can keep the engine turning.
+    const overrun = pedal < 0.02 && this.throttle < 0.02 && this.gear > 0 &&
+      this.shiftTimer <= 0 && clutchFactor > 0.95 && wheelRpm > this.engine.idleRpm + 550
+    this.fuelRate = engineOn && !overrun
       ? idleFlow + (fullFlow - idleFlow) * fuelLoad * (0.35 + 0.65 * revFactor)
       : 0
     const liters = this.fuelRate * step / 3600
@@ -667,7 +801,7 @@ export class VehiclePhysics {
     this.maxSpeed = Math.max(this.maxSpeed, Math.abs(this.speed))
 
     // --- Lateral movement --------------------------------------------------
-    const steerAuthority = clamp(Math.abs(this.speed) / 14, 0, 1)
+    const steerAuthority = clamp(Math.abs(this.speed) / 14, 0, 1) * (this.wheelsLocked ? 0.12 : 1)
     const curvature = (roadCenter(this.distance + 12, 0) - roadCenter(this.distance - 12, 0)) / 24
     const curvatureAssist = clamp(curvature * 7 * (Math.abs(this.speed) + 1.5), -0.8, 0.8)
     const forwardSign = this.speed === 0 ? 1 : Math.sign(this.speed)
@@ -689,6 +823,8 @@ export class VehiclePhysics {
       speed: this.speed,
       speedKmh: Math.abs(this.speed) * 3.6,
       rpm: Math.round(this.rpm),
+      torqueNm: this.engineTorqueNm,
+      powerHp: horsepower(this.engineTorqueNm, this.rpm),
       rpmFraction,
       redlineFraction: this.engine.redline / this.engine.maxRpm,
       limiter: this.limiter,
@@ -701,6 +837,12 @@ export class VehiclePhysics {
       gearboxMode: this.gearboxMode,
       driveMode: this.driveMode,
       tractionControl: this.tractionControl,
+      absEnabled: this.absEnabled,
+      absActive: this.absActive,
+      wheelsLocked: this.wheelsLocked,
+      sprint: { ...this.sprint },
+      peakPower: this.peakPower,
+      peakTorque: this.peakTorque,
       tractionLimited: this.tractionLimited,
       boost: this.boost,
       distance: this.distance,
@@ -733,6 +875,7 @@ export class VehiclePhysics {
       engineBraking: this.engineBraking,
       mechanicalShock: this.mechanicalShock,
       ignition: this.ignition !== false,
+      ignitionStage: this.ignitionStage,
       shiftEvent: this.shiftEvent,
       shiftActive: this.shiftTimer > 0,
       transmissionType: this.transmission.type,

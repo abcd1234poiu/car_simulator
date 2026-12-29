@@ -41,8 +41,8 @@ function createContactShadow(width, length) {
   canvas.height = 128
   const ctx = canvas.getContext('2d')
   const gradient = ctx.createRadialGradient(64, 64, 8, 64, 64, 62)
-  gradient.addColorStop(0, 'rgba(0,0,0,0.6)')
-  gradient.addColorStop(0.62, 'rgba(0,0,0,0.22)')
+  gradient.addColorStop(0, 'rgba(0,0,0,0.85)')
+  gradient.addColorStop(0.62, 'rgba(0,0,0,0.42)')
   gradient.addColorStop(1, 'rgba(0,0,0,0)')
   ctx.fillStyle = gradient
   ctx.fillRect(0, 0, 128, 128)
@@ -57,6 +57,7 @@ function createContactShadow(width, length) {
       opacity: 0.72,
     }),
   )
+  shadow.userData.contactShadow = true
   shadow.rotation.x = -Math.PI / 2
   shadow.position.y = 0.02
   shadow.userData.sharedGeometry = false

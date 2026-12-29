@@ -48,3 +48,10 @@ test('factory aspiration stays available for every engine', () => {
     }
   }
 })
+
+test('GT-R speed build pulls past 500 km/h with its default gearbox', () => {
+  const car = CARS.find(c => c.id === 'nissan-gt-r-1200')
+  const spec = performanceSummary(car, ENGINES[car.defaultEngine], TRANSMISSIONS[car.defaultTransmission])
+  assert.equal(spec.powerHp, 1200)
+  assert.ok(spec.topSpeedKmh > 520)
+})

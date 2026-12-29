@@ -103,9 +103,9 @@ test('free-roam physics has no fixed forward speed ceiling', () => {
   assert.ok(vehicle.speed > 110)
 })
 
-test('Meridian GT V6 SC DSG uses seventh on the A7 without leaving the road', () => {
+test('Nissan GT-R V6 SC DSG uses seventh on the A7 without leaving the road', () => {
   const vehicle = new FreeRoamVehiclePhysics({
-    car: CARS.find((car) => car.id === 'meridian-gt'),
+    car: CARS.find((car) => car.id === 'nissan-gt-r'),
     engine: ENGINES.v6,
     transmission: TRANSMISSIONS.dsg,
     aspiration: ASPIRATIONS.supercharger,
@@ -273,6 +273,7 @@ test('absorber tuning changes body roll and preserves controlled drifting', () =
   assert.ok(Math.abs(comfort.slipAngle) > 0.2)
   assert.ok(Math.abs(sport.slipAngle) > 0.2)
   assert.ok(Math.abs(sport.bodyRoll) < Math.abs(comfort.bodyRoll))
+  assert.ok(Math.abs(comfort.bodyRoll) <= 0.043, 'car body must not lean like a motorcycle')
   assert.ok(Number.isFinite(sport.suspensionTravel))
   const live = create()
   live.setSuspension({ spring: 0.9, damper: 0.2 })

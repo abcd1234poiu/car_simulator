@@ -745,3 +745,4 @@
 .overview-destination button.is-primary:hover {
   background: #b9e8ff;
 }
+.drive-settings { overflow-x: auto; }

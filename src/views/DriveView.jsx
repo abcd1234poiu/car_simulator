@@ -9,7 +9,6 @@ import {
   Smartphone,
   Navigation,
   Map,
-  Power,
   X,
 } from 'lucide-react'
 import { RoadScene } from '../engine/roadScene.js'
@@ -37,7 +36,7 @@ const CONTROL_ROWS = [
   ['Drag screen', 'Look around the car'],
   ['R', 'Return to spawn & restart shift'],
   ['P / Esc', 'Pause'],
-  ['I', 'Ignition on / off'],
+  ['I', 'Power / hold to start / off'],
   ['U', 'Refuel'],
   ['M', 'Mute sound'],
 ]
@@ -62,21 +61,21 @@ export function DriveView({ session, audio, muted, onToggleMute, onExit }) {
   const {
     telemetry,
     paused,
-    ignition,
+    ignitionLabel,
     ignitionSweep,
     notice,
     shiftPulse,
     resetCount,
     togglePause,
-    toggleIgnition,
+    ignitionControls,
     refuel,
     teleport,
-    reset,
+    reset, repair,
     setTouch,
     requestShift,
     requestRange,
     setDriveMode,
-    toggleTractionControl,
+    toggleTractionControl, toggleAbs, startSprint, resetSprint,
     tuneSuspension,
     toggleGearboxMode,
   } = useDrivingSession({
@@ -169,17 +168,7 @@ export function DriveView({ session, audio, muted, onToggleMute, onExit }) {
         </div>
 
         <div className="drive-actions">
-          <button
-            type="button"
-            className={`icon-button ignition-button ${ignition ? 'is-on' : ''}`}
-            onClick={toggleIgnition}
-            aria-label={ignition ? 'Switch ignition off' : 'Start ignition'}
-            title={ignition ? 'Ignition off' : 'Start engine (I)'}
-            aria-pressed={ignition}
-          >
-            <Power size={18} />
-          </button>
-          <button
+            <button
             type="button"
             className={`icon-button dispatch-trigger ${dispatch.status === 'available' || dispatch.status === 'completed' ? 'has-alert' : ''}`}
             onClick={() => setPhoneOpen((value) => !value)}
@@ -259,14 +248,7 @@ export function DriveView({ session, audio, muted, onToggleMute, onExit }) {
         onNext={next}
       />
 
-      {!ignition && !paused && (
-        <div className="ignition-hint">
-          <Power size={15} />
-          <span>ENGINE OFF</span>
-          <button type="button" onClick={toggleIgnition}>Start engine</button>
-          <small>I</small>
-        </div>
-      )}
+  
 
       {notice && <div className={`toast toast-${notice.tone}`}>{notice.message}</div>}
 
@@ -342,6 +324,10 @@ export function DriveView({ session, audio, muted, onToggleMute, onExit }) {
             </button>
           ))}
         </div>
+        <button type="button" className={`setting-toggle ${!telemetry.absEnabled ? 'is-danger' : telemetry.absActive ? 'is-active' : ''}`}
+          aria-pressed={telemetry.absEnabled} onClick={toggleAbs}>
+          ABS {telemetry.absEnabled ? (telemetry.absActive ? 'ACTIVE' : 'ON') : 'OFF'}
+        </button>
         <button type="button" className={`setting-toggle ${!telemetry.tractionControl ? 'is-danger' : ''}`}
           onClick={toggleTractionControl} aria-pressed={!telemetry.tractionControl}>
           TSC {telemetry.tractionControl ? 'ON' : 'OFF'}
@@ -412,7 +398,7 @@ export function DriveView({ session, audio, muted, onToggleMute, onExit }) {
           transmission={transmission}
           telemetry={telemetry}
           shiftPulse={shiftPulse}
-          ignitionSweep={ignitionSweep}
+          onSprintStart={startSprint} onSprintReset={resetSprint} ignitionControls={ignitionControls} ignitionLabel={ignitionLabel} ignitionSweep={ignitionSweep}
           tyre={tyre}
           onRefuel={refuel}
         />
@@ -441,6 +427,7 @@ export function DriveView({ session, audio, muted, onToggleMute, onExit }) {
                 <Play size={18} fill="currentColor" />
                 Resume
               </button>
+              <button type="button" className="ghost-button" onClick={repair}>Repair &amp; Respawn Here</button>
               <button type="button" className="ghost-button" onClick={resetRun}>
                 <RotateCcw size={16} />
                 Restart

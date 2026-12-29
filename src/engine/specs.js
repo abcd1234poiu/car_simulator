@@ -4,9 +4,22 @@
  */
 
 import { aspirationRatioAtRpm, defaultAspirationForEngine } from '../constants/config.js'
-import { VehiclePhysics } from './physics.js'
+import { horsepower, torqueAtRpm, VehiclePhysics } from './physics.js'
 
 const MS_TO_KMH = 3.6
+
+// Reference output at full load; actual simulated output varies with pedal and boost.
+export function dynoCurve(engine, aspiration = defaultAspirationForEngine(engine)) {
+  const base = defaultAspirationForEngine(engine)
+  const samples = new Set([engine.idleRpm, engine.redline, ...engine.torqueCurve.map(p => p.rpm)])
+  for (let rpm = engine.idleRpm; rpm < engine.redline; rpm += 100) samples.add(rpm)
+  return [...samples].filter(rpm => rpm >= engine.idleRpm && rpm <= engine.redline)
+    .sort((a, b) => a - b).map(rpm => {
+      const torqueNm = torqueAtRpm(engine, rpm) *
+        aspirationRatioAtRpm(aspiration, base, rpm, engine.redline)
+      return { rpm, torqueNm, powerHp: horsepower(torqueNm, rpm) }
+    })
+}
 
 export function peakPowerHp(engine, aspiration = defaultAspirationForEngine(engine)) {
   const base = defaultAspirationForEngine(engine)

@@ -1,3 +1,6 @@
+import { useState } from 'react'
+import { Dyno } from './Dyno.jsx'
+import { Power } from 'lucide-react'
 import { Gauge } from './Gauge.jsx'
 import '../styles/dashboard.css'
 
@@ -10,21 +13,11 @@ function formatTime(seconds) {
   return `${minutes}:${String(secs).padStart(2, '0')}`
 }
 
-function Pedal({ label, value, tone }) {
-  return (
-    <div className={`pedal pedal-${tone}`}>
-      <span className="pedal-label">{label}</span>
-      <span className="pedal-track">
-        <span className="pedal-fill" style={{ transform: `scaleY(${Math.max(0.02, value)})` }} />
-      </span>
-      <span className="pedal-value">{Math.round(value * 100)}</span>
-    </div>
-  )
-}
-
 export function Dashboard({
+  ignitionControls, ignitionLabel, onSprintStart, onSprintReset,
   car, engine, aspiration, transmission, telemetry, shiftPulse, ignitionSweep = 0, tyre, onRefuel,
 }) {
+  const [panel, setPanel] = useState(() => window.innerWidth > 860 ? 'Dyno' : 'Trip')
   const rpmFraction = telemetry.rpmFraction ?? 0
   const litLights = Math.round(
     Math.max(0, (rpmFraction - 0.55) / 0.45) * SHIFT_LIGHTS,
@@ -106,6 +99,7 @@ export function Dashboard({
           <div className="gear-caption">
             {inNeutral ? 'NEUTRAL · ENGINE DISCONNECTED' : inReverse ? 'REVERSE · DRIVE BACKWARD' :
               telemetry.shiftActive ? `${transmission.shortName.toUpperCase()} · SHIFTING` :
+              transmission.type === 'manual' && rpmFraction > 0.88 ? 'SHIFT UP · HOLD C + PRESS E' :
               transmission.type === 'cvt' && automatic ? 'CVT · VIRTUAL RATIO' :
                 automatic ? `${transmission.shortName.toUpperCase()} · AUTO` :
                   'GEAR · E / Q TO SHIFT'}
@@ -136,11 +130,18 @@ export function Dashboard({
             </div>
           </div>
 
-          <div className="dash-pedals">
-            <Pedal label="THR" value={telemetry.throttle ?? 0} tone="throttle" />
-            {transmission.type === 'manual' && <Pedal label="CLT" value={telemetry.clutch ?? 0} tone="clutch" />}
-            <Pedal label="BRK" value={telemetry.brake ?? 0} tone="brake" />
-          </div>
+          <button
+            type="button"
+            className="dash-ignition"
+            data-stage={telemetry.ignitionStage}
+            {...ignitionControls}
+            aria-keyshortcuts="I"
+            title={telemetry.ignitionStage === 'off' ? 'Tap for power or hold to start (I)' : ignitionLabel + ' (I)'}
+          >
+            <Power size={15} aria-hidden="true" />
+            <span>{ignitionLabel}</span>
+            <kbd aria-hidden="true">I</kbd>
+          </button>
         </div>
 
         <Gauge
@@ -158,51 +159,87 @@ export function Dashboard({
         />
       </div>
 
-      <div className="dash-stats">
-        <div className="stat">
-          <span className="stat-label">Distance</span>
-          <span className="stat-value">
-            {(telemetry.distanceKm ?? 0).toFixed(2)}
-            <small>km</small>
-          </span>
+      <div className="dash-panel">
+        <div className="dash-tabs" role="group" aria-label="Meter display">
+          {['Dyno', 'Sprint', 'Trip'].map(name => (
+            <button key={name} type="button" aria-pressed={panel === name} onClick={() => setPanel(name)}>
+              {name}
+            </button>
+          ))}
         </div>
-        <div className="stat">
-          <span className="stat-label">Drive time</span>
-          <span className="stat-value">{formatTime(telemetry.elapsed ?? 0)}</span>
-        </div>
-        <div className="stat">
-          <span className="stat-label">Top speed</span>
-          <span className="stat-value">
-            {Math.round(telemetry.maxSpeedKmh ?? 0)}
-            <small>km/h</small>
-          </span>
-        </div>
-        <div className="stat stat-status">
-          <span className="stat-label">System</span>
-          <span className={`stat-value status-value ${
-            ignitionOff ? 'is-ignition-off'
-              : shiftShock ? 'is-shock'
-                : drifting ? 'is-handbrake'
-                : handbrakeOn ? 'is-handbrake'
-                  : engineBraking ? 'is-engine-brake'
-                    : telemetry.tractionLimited ? 'is-active' : ''
-          }`}>
-            {ignitionOff
-              ? 'IGNITION OFF'
-              : shiftShock
-                ? 'SHIFT SHOCK'
-                : drifting
-                  ? `DRIFT ${Math.round(Math.abs(telemetry.slipAngle) * 180 / Math.PI)}°`
-                : handbrakeOn
-                  ? 'HANDBRAKE'
-                  : engineBraking
-                    ? 'ENGINE BRAKE'
-                    : telemetry.tractionControl
-                      ? (telemetry.tractionLimited ? 'TSC ACTIVE' : 'TSC ON')
-                      : 'TSC OFF'}
-          </span>
-        </div>
+        {panel === 'Dyno' ? <Dyno engine={engine} aspiration={aspiration} telemetry={telemetry} />
+          : panel === 'Sprint' ? <SprintPanel run={telemetry.sprint} moving={telemetry.speedKmh > 0}
+              onStart={onSprintStart} onReset={onSprintReset} /> : (
+          <div className="dash-stats">
+            <div className="stat">
+              <span className="stat-label">Distance</span>
+              <span className="stat-value">
+                {(telemetry.distanceKm ?? 0).toFixed(2)}
+                <small>km</small>
+              </span>
+            </div>
+            <div className="stat">
+              <span className="stat-label">Drive time</span>
+              <span className="stat-value">{formatTime(telemetry.elapsed ?? 0)}</span>
+            </div>
+            <div className="stat">
+              <span className="stat-label">Top speed</span>
+              <span className="stat-value">
+                {Math.round(telemetry.maxSpeedKmh ?? 0)}
+                <small>km/h</small>
+              </span>
+            </div>
+            <div className="stat stat-status">
+              <span className="stat-label">System</span>
+              <span className={`stat-value status-value ${
+                ignitionOff ? 'is-ignition-off'
+                  : shiftShock ? 'is-shock'
+                    : drifting ? 'is-handbrake'
+                    : handbrakeOn ? 'is-handbrake'
+                      : engineBraking ? 'is-engine-brake'
+                        : telemetry.tractionLimited ? 'is-active' : ''
+              }`}>
+                {ignitionOff
+                  ? ({ powered: 'IGNITION ON', cranking: 'CRANKING' }[telemetry.ignitionStage] ?? 'IGNITION OFF')
+                  : shiftShock
+                    ? 'SHIFT SHOCK'
+                    : drifting
+                      ? `DRIFT ${Math.round(Math.abs(telemetry.slipAngle) * 180 / Math.PI)}°`
+                    : handbrakeOn
+                      ? 'HANDBRAKE'
+                      : engineBraking
+                        ? 'ENGINE BRAKE'
+                        : telemetry.tractionControl
+                          ? (telemetry.tractionLimited ? 'TSC ACTIVE' : 'TSC ON')
+                          : 'TSC OFF'}
+              </span>
+            </div>
+          </div>
+        )}
       </div>
     </section>
+  )
+}
+
+function SprintPanel({ run, moving, onStart, onReset }) {
+  const status = run.armed ? (moving ? 'Stop to launch' : 'Ready · Launch')
+    : run.running ? 'Timing' : run.to400 != null && run.to100 != null ? 'Complete'
+      : run.seconds > 0 ? 'Stopped' : 'Idle'
+  const time = result => result != null ? result.toFixed(3) + ' s'
+    : run.running ? run.seconds.toFixed(2) + ' s' : '—'
+  return (
+    <div className="sprint-panel">
+      <div className="sprint-actions">
+        <span role="status">{status}</span>
+        <button type="button" onClick={onStart} disabled={run.armed || run.running}>Start</button>
+        <button type="button" onClick={onReset}>Reset</button>
+      </div>
+      <div>0–100 km/h <strong>{time(run.to100)}</strong></div>
+      <div>0–400 m <strong>{time(run.to400)}</strong></div>
+      <progress aria-label="400 metre progress" max="400" value={Math.min(400, run.metres)} />
+      <div>{run.trapKmh != null ? 'Trap speed' : 'Distance'}
+        <strong>{run.trapKmh != null ? run.trapKmh.toFixed(1) + ' km/h' : Math.floor(run.metres) + ' m'}</strong>
+      </div>
+    </div>
   )
 }

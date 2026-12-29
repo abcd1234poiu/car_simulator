@@ -1,29 +1,39 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { FreeRoamVehiclePhysics } from '../engine/freeRoamPhysics.js'
 import { InputController } from '../engine/input.js'
+import { interpolateTelemetry } from '../engine/renderTelemetry.js'
 
 const UI_REFRESH = 0.1
 
 export function useDrivingSession({
-  car, engine, transmission, aspiration, tyre, suspension, sceneRef, audio, onToggleMute,
+  car, engine, transmission, aspiration, tyre, suspension, sceneRef, audio, onToggleMute, world,
 }) {
   const physics = useMemo(
-    () => new FreeRoamVehiclePhysics({ car, engine, transmission, aspiration, tyre, suspension }),
-    [car, engine, transmission, aspiration, tyre, suspension],
+    () => {
+      const vehicle = new FreeRoamVehiclePhysics({ car, engine, transmission, aspiration, tyre, suspension, world })
+      vehicle.setIgnition(false)
+      return vehicle
+    },
+    [car, engine, transmission, aspiration, tyre, suspension, world],
   )
   const input = useMemo(() => new InputController(), [])
 
   const [telemetry, setTelemetry] = useState(() => physics.snapshot())
   const [paused, setPaused] = useState(false)
-  const [ignition, setIgnitionState] = useState(false)
+  const ignitionLabel = { off: 'Power on', powered: 'Hold to start',
+    cranking: 'Keep holding…', running: 'Switch off' }[telemetry.ignitionStage]
   const [ignitionSweep, setIgnitionSweep] = useState(0)
   const [notice, setNotice] = useState(null)
   const [shiftPulse, setShiftPulse] = useState(0)
   const [resetCount, setResetCount] = useState(0)
   const pausedRef = useRef(false)
-  const ignitionRef = useRef(false)
   const noticeTimer = useRef(null)
   const fuelStarvedRef = useRef(false)
+  const renderSnapshotsRef = useRef(null)
+  if (renderSnapshotsRef.current == null) {
+    const initial = physics.snapshot()
+    renderSnapshotsRef.current = { previous: initial, current: initial }
+  }
 
   const notify = useCallback((message, tone = 'info') => {
     window.clearTimeout(noticeTimer.current)
@@ -62,6 +72,28 @@ export function useDrivingSession({
     }
   }, [physics, notify])
 
+  const startSprint = useCallback(() => {
+    physics.sprint.arm()
+    setTelemetry(physics.snapshot())
+  }, [physics])
+
+  const resetSprint = useCallback(() => {
+    physics.sprint.reset()
+    setTelemetry(physics.snapshot())
+  }, [physics])
+
+  const configurePilot = useCallback((action) => {
+    const message = physics.pilot?.configure(action, physics)
+    if (message) notify(message, 'warn')
+    setTelemetry(physics.snapshot())
+  }, [physics, notify])
+
+  const toggleAbs = useCallback(() => {
+    physics.setAbs(!physics.absEnabled)
+    setTelemetry(physics.snapshot())
+    notify(physics.absEnabled ? 'ABS on' : 'ABS off — wheels can lock', physics.absEnabled ? 'info' : 'warn')
+  }, [physics, notify])
+
   const toggleTractionControl = useCallback(() => {
     physics.setTractionControl(!physics.tractionControl)
     setTelemetry(physics.snapshot())
@@ -81,31 +113,62 @@ export function useDrivingSession({
     }
   }, [physics, notify])
 
-  const togglePause = useCallback(() => {
-    setPaused((value) => !value)
-  }, [])
+  const heldBy = useRef(null)
+  const releaseIgnition = useCallback((source) => {
+    if (source != null && heldBy.current !== source) return
+    heldBy.current = null
+    if (physics.releaseIgnition()) {
+      audio?.stop()
+      setTelemetry(physics.snapshot())
+    }
+  }, [physics, audio])
 
-  const setIgnition = useCallback((next) => {
-    const on = Boolean(next)
-    if (ignitionRef.current === on) return
-    ignitionRef.current = on
-    physics.setIgnition(on)
-    setIgnitionState(on)
-    setTelemetry(physics.snapshot())
-    if (on) {
-      setIgnitionSweep((value) => value + 1)
-      if (audio?.startIgnition) audio.startIgnition(engine, aspiration)
-      else audio?.start(engine, aspiration)
-      notify('Ignition on — engine running', 'info')
+  const togglePause = useCallback(() => {
+    releaseIgnition()
+    setPaused((value) => !value)
+  }, [releaseIgnition])
+
+  const toggleIgnition = useCallback((source) => {
+    if (pausedRef.current || heldBy.current !== null) return
+    heldBy.current = source
+    const previous = physics.ignitionStage
+    const stage = physics.pressIgnition()
+    if (stage === 'powered') {
+      if (previous === 'powered') notify('Refuel before starting', 'warn')
+      else {
+        audio?.powerOn()
+        setIgnitionSweep((value) => value + 1)
+      }
+    } else if (stage === 'cranking') {
+      audio?.startIgnition(engine, aspiration)
     } else {
       audio?.stop()
       notify('Ignition off', 'warn')
     }
+    setTelemetry(physics.snapshot())
   }, [physics, audio, engine, aspiration, notify])
 
-  const toggleIgnition = useCallback(() => {
-    setIgnition(!ignitionRef.current)
-  }, [setIgnition])
+  const ignitionControls = {
+    onPointerDown(event) {
+      if (event.button !== 0) return
+      event.currentTarget.setPointerCapture(event.pointerId)
+      toggleIgnition(event.pointerId)
+    },
+    onPointerUp: event => releaseIgnition(event.pointerId),
+    onPointerCancel: event => releaseIgnition(event.pointerId),
+    onLostPointerCapture: event => releaseIgnition(event.pointerId),
+    onContextMenu: event => event.preventDefault(),
+    onKeyDown(event) {
+      if (!['Enter', 'Space'].includes(event.code)) return
+      event.preventDefault()
+      event.stopPropagation()
+      if (!event.repeat) toggleIgnition(event.code)
+    },
+    onKeyUp: event => releaseIgnition(event.code),
+    onBlur: () => {
+      if (['Enter', 'Space'].includes(heldBy.current)) releaseIgnition()
+    },
+  }
 
   const refuel = useCallback(() => {
     const before = physics.fuel ?? 0
@@ -120,21 +183,38 @@ export function useDrivingSession({
   const teleport = useCallback((point) => {
     if (!point) return
     const snapshot = physics.teleport(point.x, point.z, point.heading)
+    renderSnapshotsRef.current = { previous: snapshot, current: snapshot }
     input.clear()
     setTelemetry(snapshot)
     setPaused(false)
     notify(`Teleported to ${point.name ?? 'location'}`, 'info')
   }, [physics, input, notify])
 
-  const reset = useCallback(() => {
-    physics.reset()
-    physics.setIgnition(ignitionRef.current)
+  const repair = useCallback(() => {
+    releaseIgnition()
     input.clear()
-    setTelemetry(physics.snapshot())
+    const snapshot = physics.repairHere()
+    renderSnapshotsRef.current = { previous: snapshot, current: snapshot }
+    setTelemetry(snapshot)
+    setPaused(false)
+    notify('Repaired and back on the road', 'info')
+  }, [physics, input, releaseIgnition, notify])
+
+  const reset = useCallback(() => {
+    heldBy.current = null
+    const stage = physics.ignitionStage
+    if (stage === 'cranking') audio?.stop()
+    physics.reset()
+    if (stage !== 'running') physics.setIgnition(false)
+    if (stage === 'powered') physics.pressIgnition()
+    input.clear()
+    const snapshot = physics.snapshot()
+    renderSnapshotsRef.current = { previous: snapshot, current: snapshot }
+    setTelemetry(snapshot)
     setResetCount((count) => count + 1)
     setPaused(false)
     notify('Run reset', 'info')
-  }, [physics, input, notify])
+  }, [physics, input, notify, audio])
 
   const setTouch = useCallback(
     (control, active) => {
@@ -168,26 +248,35 @@ export function useDrivingSession({
       onRange: requestRange,
       onDriveMode: setDriveMode,
       onTractionControl: toggleTractionControl,
-      onIgnition: toggleIgnition,
+      onIgnition: () => toggleIgnition('KeyI'),
+      onIgnitionRelease: () => releaseIgnition('KeyI'),
       onRefuel: refuel,
     })
     return () => input.detach()
-  }, [input, togglePause, reset, onToggleMute, requestShift, toggleGearboxMode, requestRange, setDriveMode, toggleTractionControl, toggleIgnition, refuel])
+  }, [input, togglePause, reset, onToggleMute, requestShift, toggleGearboxMode, requestRange, setDriveMode, toggleTractionControl, toggleIgnition, releaseIgnition, refuel])
 
   // A browser visibility change should release controls and mute audio, not
   // open the in-game pause menu over the steering wheel.
   useEffect(() => {
     const handleVisibility = () => {
-      if (document.hidden) input.clear()
+      if (document.hidden) {
+        releaseIgnition()
+        input.clear()
+      }
       audio?.setPaused(document.hidden || pausedRef.current)
     }
     document.addEventListener('visibilitychange', handleVisibility)
-    return () => document.removeEventListener('visibilitychange', handleVisibility)
-  }, [audio, input])
+    const blur = () => releaseIgnition()
+    window.addEventListener('blur', blur)
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility)
+      window.removeEventListener('blur', blur)
+    }
+  }, [audio, input, releaseIgnition])
 
   useEffect(() => {
-    physics.setIgnition(false)
     audio?.stop()
+    return () => audio?.stop()
   }, [physics, audio])
 
   useEffect(() => () => window.clearTimeout(noticeTimer.current), [])
@@ -197,15 +286,47 @@ export function useDrivingSession({
     let frame = 0
     let last = performance.now()
     let uiClock = 0
+    let audioClock = 0
+    let accumulator = 0
+    const FIXED_STEP = 1 / 120
 
     const tick = (now) => {
       frame = requestAnimationFrame(tick)
       const dt = Math.min(0.05, Math.max(0, (now - last) / 1000))
       last = now
-      if (pausedRef.current || document.hidden) return
+      if (pausedRef.current || document.hidden) { accumulator = 0; audioClock = 0; return }
 
-      const snapshot = physics.update(dt, input.update(dt))
-      if (snapshot.shiftEvent) setShiftPulse((value) => value + 1)
+      // Fixed 120 Hz vehicle steps keep steering and collision behavior stable
+      // on both 60 Hz and 120 Hz displays. Bound catch-up work after stalls.
+      accumulator = Math.min(accumulator + dt, FIXED_STEP * 6)
+      let shiftEvent = null
+      while (accumulator >= FIXED_STEP) {
+        const previous = renderSnapshotsRef.current.current
+        const stage = physics.ignitionStage
+        const controls = input.update(FIXED_STEP)
+        controls.ignitionHeld = heldBy.current !== null
+        const current = physics.update(FIXED_STEP, controls)
+        if (stage === 'powered' && current.ignitionStage === 'cranking') {
+          audio?.startIgnition(engine, aspiration)
+          setTelemetry(current)
+        }
+        if (current.crashes > previous.crashes) {
+          audio?.playCrash(current.impact)
+          notify(current.crashKind + ' · ' + Math.round(current.damage * 100) + '% damage', 'warn')
+        } else if (previous.assist !== 'off' && current.assist === 'off') {
+          notify('Driver assist disengaged', 'info')
+        }
+        if (stage === 'cranking' && current.ignition) {
+          audio?.start(engine, aspiration)
+          setTelemetry(current)
+          notify('Engine running', 'info')
+        }
+        renderSnapshotsRef.current = { previous, current }
+        if (current.shiftEvent) shiftEvent = current.shiftEvent
+        accumulator -= FIXED_STEP
+      }
+      const { previous, current: snapshot } = renderSnapshotsRef.current
+      if (shiftEvent) setShiftPulse((value) => value + 1)
       if (snapshot.fuelStarved && !fuelStarvedRef.current) {
         fuelStarvedRef.current = true
         notify('Out of fuel — press U to refuel', 'warn')
@@ -213,18 +334,25 @@ export function useDrivingSession({
         fuelStarvedRef.current = false
       }
 
-      audio?.update({
-        rpm: snapshot.rpm,
-        throttle: snapshot.throttle,
-        boost: snapshot.boost,
-        limiter: snapshot.limiter,
-        shiftEvent: snapshot.shiftEvent,
-        speedKmh: snapshot.speedKmh,
-        offRoad: snapshot.offRoad,
-        gear: snapshot.gear,
-        dt,
-      })
-      sceneRef.current?.update(dt, snapshot)
+      // WebAudio smooths its own parameters. Updating at 30 Hz avoids dozens
+      // of AudioParam calls on every 120 Hz render frame.
+      audioClock += dt
+      if (audioClock >= 1 / 30 || shiftEvent) {
+        audio?.update({
+          rpm: snapshot.rpm,
+          throttle: snapshot.throttle,
+          boost: snapshot.boost,
+          limiter: snapshot.limiter,
+          shiftEvent,
+          speedKmh: snapshot.speedKmh,
+          offRoad: snapshot.offRoad,
+          gear: snapshot.gear,
+          dt: audioClock,
+        })
+        audioClock = 0
+      }
+      sceneRef.current?.update(dt, interpolateTelemetry(previous, snapshot,
+        accumulator / FIXED_STEP))
 
       uiClock += dt
       if (uiClock >= UI_REFRESH) {
@@ -235,26 +363,26 @@ export function useDrivingSession({
 
     frame = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(frame)
-  }, [physics, input, audio, sceneRef, notify])
+  }, [physics, input, audio, sceneRef, notify, engine, aspiration])
 
   return {
     telemetry,
     paused,
-    ignition,
+    ignitionLabel,
     ignitionSweep,
     notice,
     shiftPulse,
     resetCount,
     togglePause,
-    toggleIgnition,
+    ignitionControls,
     refuel,
     teleport,
-    reset,
+    reset, repair,
     setTouch,
     requestShift,
     requestRange,
     setDriveMode,
-    toggleTractionControl,
+    configurePilot, toggleTractionControl, toggleAbs, startSprint, resetSprint,
     tuneSuspension,
     toggleGearboxMode,
   }

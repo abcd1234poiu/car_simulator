@@ -4,7 +4,6 @@ import { createCarModel } from '../engine/carModel.js'
 import { disposeCarVisual, loadGlbCarModel } from '../engine/glbCar.js'
 import { CarSilhouette } from './CarSilhouette.jsx'
 
-/** The selection screen and driving scene use the exact same car geometry. */
 export function CarPreview3D({ car }) {
   const canvasRef = useRef(null)
 
