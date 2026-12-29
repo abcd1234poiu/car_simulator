@@ -1,0 +1,65 @@
+.highway-screen .drive-stage { background: #101a34; }
+.highway-fps { display: inline-flex; align-items: center; color: #a9f2cb; font: 700 11px ui-monospace, monospace; white-space: nowrap; padding: 0 7px; }
+.highway-minimap { position: absolute; left: 24px; top: 95px; width: 190px; height: 190px; z-index: 3; overflow: hidden; border: 2px solid #bce4d4; border-radius: 50%; box-shadow: 0 12px 30px #0009; }
+.highway-minimap-canvas { background: #152b28; display: block; width: 100%; height: 100%; }
+.highway-right-rail { position: absolute; z-index: 10; top: 122px; right: 22px; display: flex; flex-direction: column; align-items: flex-end; gap: 12px; width: min(290px, 32vw); max-height: calc(100dvh - 148px); overflow-y: auto; }
+.highway-route-card { display: flex; flex-direction: column; gap: 6px; width: 100%; padding: 16px; border: 1px solid #badac87c; border-radius: 14px; color: #e9f6ee; background: #092820cb; box-shadow: 0 15px 35px #0006; backdrop-filter: blur(12px); }
+.highway-right-rail .range-selector {
+  position: sticky;
+  top: 0;
+  right: auto;
+  flex: none;
+  width: 100%;
+  grid-template-columns: minmax(0, 1fr) repeat(3, minmax(31px, 1fr));
+  align-items: center;
+  background: #091820;
+}
+.highway-right-rail .range-caption { grid-column: auto; overflow-wrap: anywhere; }
+.highway-route-card span, .highway-map-head span { font: 700 10px ui-monospace, monospace; letter-spacing: .16em; color: #91d8b8; }
+.highway-route-card strong { font-size: 17px; }
+.highway-route-card small { color: #c2d8cc; line-height: 1.4; }
+.highway-progress { height: 5px; overflow: hidden; border-radius: 5px; background: #30483e; }
+.highway-progress i { display: block; height: 100%; border-radius: inherit; background: #81e5a6; }
+.highway-map-modal { position: absolute; z-index: 30; inset: 0; display: grid; place-items: center; padding: 20px; background: #041913de; }
+.highway-map-panel { display: flex; flex-direction: column; width: min(980px, 95vw); max-height: 92vh; padding: 18px; gap: 12px; border: 1px solid #659581; border-radius: 18px; background: #102922; color: #e7f3e9; box-shadow: 0 30px 80px #000a; }
+.highway-map-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.highway-map-head > div { display: flex; flex-direction: column; gap: 5px; }
+.highway-map-head strong { font-size: 18px; }
+.highway-overview-canvas { display: block; width: 100%; height: min(54vh, 580px); min-height: 240px; border-radius: 10px; cursor: crosshair; background: #152b28; }
+.highway-map-stops { display: flex; gap: 5px; overflow-x: auto; padding-bottom: 3px; }
+.highway-map-stops button { flex: none; padding: 7px 9px; border: 1px solid #527467; border-radius: 7px; color: #dcefe5; background: #1c4034; cursor: pointer; font-size: 11px; }
+.highway-map-stops button:hover { background: #2c624f; }
+.highway-map-panel > small { color: #a9c4b4; }
+@media (max-width: 700px) {
+  .highway-minimap { left: 10px; top: 82px; width: 125px; height: 125px; }
+  .highway-right-rail { right: 10px; top: 122px; width: min(240px, 48vw); }
+  .highway-route-card { padding: 10px; }
+  .highway-route-card strong { font-size: 13px; }
+  .highway-route-card small { font-size: 10px; }
+  .highway-fps { display: none; }
+}
+.pilot-panel {
+  width: 100%; padding: 10px; display: grid; gap: 7px;
+  border: 1px solid #b4e3d24a; border-radius: 12px;
+  color: #effff9; background: #091820ef; font-size: 12px;
+}
+.pilot-panel > div { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+.pilot-panel button {
+  flex: auto; padding: 8px 4px; color: inherit; cursor: pointer; border-radius: 6px;
+  border: 1px solid #ffffff23; background: #ffffff0e; font: inherit;
+}
+.pilot-panel button[aria-pressed="true"] { background: var(--accent); color: #061a16; }
+.pilot-panel small { color: #bcdace; }
+@media (max-height: 780px), (max-width: 700px) {
+  .highway-right-rail { gap: 5px; max-height: 43vh; overflow-y: auto; }
+  .pilot-panel { padding: 6px; gap: 4px; font-size: 11px; }
+  .highway-route-card { padding: 8px; }
+}
+.pilot-gap { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 2px; }
+.pilot-gap strong { color: var(--accent); font-variant-numeric: tabular-nums; }
+.pilot-gap input { grid-column: 1 / -1; width: 100%; margin: 0; accent-color: var(--accent); }
+.pilot-gap small:last-child { text-align: right; }
+.pilot-panel .pilot-attack { color: #ffb18c; }
+.pilot-panel .pilot-attack[aria-pressed="true"] { color: #240c04; background: #ff9466; }
+.pilot-panel > div:first-child { flex-wrap: wrap; }
+.pilot-panel .pilot-blocked { color: #ffd184; }
