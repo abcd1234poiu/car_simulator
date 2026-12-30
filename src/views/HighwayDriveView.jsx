@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ChevronLeft, Sun, Moon, Map, Pause, Play, RotateCcw, Volume2, VolumeX, X } from 'lucide-react'
+import { Scan, PanelsTopLeft, Navigation, ChevronLeft, Sun, Moon, Map, Pause, Play, RotateCcw, Volume2, VolumeX, X } from 'lucide-react'
 import { HighwayScene } from '../engine/highwayScene.js'
 import { useDrivingSession } from '../hooks/useDrivingSession.js'
 import { HIGHWAY_WORLDS } from '../maps/highwayWorld.js'
@@ -16,6 +16,7 @@ export function HighwayDriveView({ session, audio, muted, onToggleMute, onExit }
   const sceneRef = useRef(null)
   const [sceneError, setSceneError] = useState(false)
   const [mapOpen, setMapOpen] = useState(false)
+  const [focusView, setFocusView] = useState(false)
   const [night, setNight] = useState(true)
   const [fps, setFps] = useState(0)
   const {
@@ -51,10 +52,13 @@ export function HighwayDriveView({ session, audio, muted, onToggleMute, onExit }
   const remainingKm = Math.max(0, (world.data.length - along) / 1000)
   const progress = Math.min(100, along / world.data.length * 100)
   const label = world.labelAt(telemetry.x, telemetry.z)
-  const from = routeDirection === 'south' ? 'Bukit Kayu Hitam' : 'Johor Bahru'
   const to = routeDirection === 'south' ? 'Johor Bahru' : 'Bukit Kayu Hitam'
 
-  return <div className="drive-screen highway-screen">
+  const assistLabel = telemetry.assist === 'auto'
+    ? telemetry.extreme ? 'Extreme' : telemetry.aggressive ? 'Aggressive' : 'Auto Drive'
+    : telemetry.assist === 'acc' ? 'ACC' : 'Manual'
+
+  return <div className={`drive-screen highway-screen${focusView ? ' is-focused' : ''}`}>
     <div className={`drive-stage ${sceneError ? 'is-fallback' : ''}`}>
       <canvas ref={canvasRef} className="drive-canvas" aria-hidden="true" />
       {sceneError && <div className="scene-fallback">3D scene unavailable on this device.</div>}
@@ -68,6 +72,11 @@ export function HighwayDriveView({ session, audio, muted, onToggleMute, onExit }
         <span className="drive-config">PLUS {routeDirection === 'south' ? 'Southbound' : 'Northbound'} · {label}</span>
       </div>
       <div className="drive-actions">
+        <button type="button" className="icon-button" aria-pressed={focusView}
+          title={focusView ? 'Show driving controls' : 'Focus view'}
+          aria-label="Focus view" onClick={() => setFocusView(value => !value)}>
+          {focusView ? <PanelsTopLeft size={18} /> : <Scan size={18} />}
+        </button>
         <button type="button" className="icon-button" aria-label={night ? 'Switch to daylight' : 'Switch to night'}
           onClick={() => { sceneRef.current?.setNight(!night); setNight(!night) }}>
           {night ? <Sun size={18} /> : <Moon size={18} />}
@@ -81,7 +90,21 @@ export function HighwayDriveView({ session, audio, muted, onToggleMute, onExit }
         </button>
       </div>
     </header>
-    <div className="highway-minimap"><HighwayMap world={world} telemetry={telemetry} /></div>
+    <div className="highway-navigation">
+      <div className="highway-minimap"><HighwayMap world={world} telemetry={telemetry} /></div>
+      <div className="highway-route-card">
+        <span className="route-heading"><Navigation size={13} /> PLUS · {routeDirection === 'south' ? 'Southbound' : 'Northbound'}
+          <b>{Math.floor(progress)}%</b></span>
+        <strong>{label}</strong>
+        <small>To {to} · {remainingKm.toFixed(1)} km left</small>
+        <div className="highway-progress"><i style={{ width: `${progress}%` }} /></div>
+      </div>
+    </div>
+    {focusView && <div className="focus-status">
+      <strong>{assistLabel}</strong>
+      {telemetry.assist !== 'off' && <span>{telemetry.pilotLimit || telemetry.pilotMove || 'Cruise'} · {telemetry.pilotTarget} km/h</span>}
+      {telemetry.laneBlocked && <span>Lane blocked</span>}
+    </div>}
     <div className="highway-right-rail">
       <div className="range-selector" role="group" aria-label="Transmission range">
         <span className="range-caption">GEAR SELECTOR</span>
@@ -89,14 +112,11 @@ export function HighwayDriveView({ session, audio, muted, onToggleMute, onExit }
           className={(range === 'R' && telemetry.gear === -1) || (range === 'N' && telemetry.gear === 0) ||
             (range === 'D' && telemetry.gear > 0) ? 'is-active' : ''}>{range}</button>)}
       </div>
-      <div className="highway-route-card">
-        <span>LEBUHRAYA UTARA–SELATAN</span>
-        <strong>{label}</strong>
-        <small>{from} → {to} · {remainingKm.toFixed(1)} km remaining</small>
-        <div className="highway-progress"><i style={{ width: `${progress}%` }} /></div>
-      </div>
       <section className="pilot-panel" aria-label="Highway assistance">
-        <div>
+        <header className="pilot-heading">Drive assist
+          <button type="button" aria-pressed={telemetry.assist === 'off'} onClick={() => configurePilot('off')}>Off</button>
+        </header>
+        <div className="pilot-modes">
           <button type="button" aria-pressed={telemetry.assist === 'acc'}
             onClick={() => configurePilot('acc')}>ACC</button>
           <button type="button" aria-pressed={telemetry.assist === 'auto' && !telemetry.aggressive}
@@ -105,11 +125,10 @@ export function HighwayDriveView({ session, audio, muted, onToggleMute, onExit }
             onClick={() => configurePilot('aggressive')}>Aggressive</button>
           <button type="button" className="pilot-attack" aria-pressed={telemetry.extreme}
             onClick={() => configurePilot('extreme')}>Extreme</button>
-          <button type="button" onClick={() => configurePilot('off')}>Off</button>
         </div>
-        <div>
+        <div className="pilot-speed">
           <button type="button" aria-label="Reduce cruise speed" onClick={() => configurePilot(-5)}>−</button>
-          <strong>{telemetry.cruiseKmh} km/h</strong>
+          <strong>{telemetry.cruiseKmh} <small>km/h</small></strong>
           <button type="button" aria-label="Increase cruise speed" onClick={() => configurePilot(5)}>+</button>
         </div>
         <input type="range" aria-label="Cruise target speed in km/h" min="30" max="500" step="5"

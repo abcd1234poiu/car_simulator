@@ -1,6 +1,22 @@
 .highway-screen .drive-stage { background: #101a34; }
 .highway-fps { display: inline-flex; align-items: center; color: #a9f2cb; font: 700 11px ui-monospace, monospace; white-space: nowrap; padding: 0 7px; }
-.highway-minimap { position: absolute; left: 24px; top: 95px; width: 190px; height: 190px; z-index: 3; overflow: hidden; border: 2px solid #bce4d4; border-radius: 50%; box-shadow: 0 12px 30px #0009; }
+.highway-navigation {
+  position: absolute;
+  top: 126px;
+  left: 22px;
+  z-index: 3;
+  display: grid;
+  gap: 12px;
+  width: min(290px, 32vw);
+}
+@media (min-width: 861px) and (max-width: 1300px) {
+  .highway-screen .dashboard { zoom: 0.8; }
+}
+@media (max-width: 860px) {
+  .highway-screen .drive-bottom { padding-inline: 10px; }
+  .highway-screen .highway-right-rail { max-height: clamp(110px, 100dvh - 390px, 43dvh); }
+}
+.highway-minimap { width: 190px; height: 190px; overflow: hidden; border: 2px solid #bce4d4; border-radius: 50%; box-shadow: 0 12px 30px #0009; }
 .highway-minimap-canvas { background: #152b28; display: block; width: 100%; height: 100%; }
 .highway-right-rail { position: absolute; z-index: 10; top: 122px; right: 22px; display: flex; flex-direction: column; align-items: flex-end; gap: 12px; width: min(290px, 32vw); max-height: calc(100dvh - 148px); overflow-y: auto; }
 .highway-route-card { display: flex; flex-direction: column; gap: 6px; width: 100%; padding: 16px; border: 1px solid #badac87c; border-radius: 14px; color: #e9f6ee; background: #092820cb; box-shadow: 0 15px 35px #0006; backdrop-filter: blur(12px); }
@@ -31,7 +47,11 @@
 .highway-map-stops button:hover { background: #2c624f; }
 .highway-map-panel > small { color: #a9c4b4; }
 @media (max-width: 700px) {
-  .highway-minimap { left: 10px; top: 82px; width: 125px; height: 125px; }
+  .highway-navigation { left: 10px; width: min(240px, 44vw); }
+}
+@media (max-width: 700px), (max-height: 780px) {
+  .highway-navigation { gap: 6px; }
+  .highway-minimap { width: 125px; height: 125px; }
   .highway-right-rail { right: 10px; top: 122px; width: min(240px, 48vw); }
   .highway-route-card { padding: 10px; }
   .highway-route-card strong { font-size: 13px; }
@@ -61,5 +81,117 @@
 .pilot-gap small:last-child { text-align: right; }
 .pilot-panel .pilot-attack { color: #ffb18c; }
 .pilot-panel .pilot-attack[aria-pressed="true"] { color: #240c04; background: #ff9466; }
-.pilot-panel > div:first-child { flex-wrap: wrap; }
 .pilot-panel .pilot-blocked { color: #ffd184; }
+
+/* Cockpit HUD */
+.highway-screen {
+  --hud-edge: 1px solid #a4dbee38;
+  --hud-panel: linear-gradient(140deg, #132733f5, #071019ed);
+  --hud-shadow: 0 8px 26px #020a1259, inset 0 1px #ffffff0a;
+}
+.highway-screen .drive-top {
+  background: linear-gradient(#040c16de, transparent);
+  text-shadow: 0 1px 5px #000;
+}
+.highway-screen .drive-config { color: #c6dce6; }
+.highway-screen :is(.drive-settings, .pilot-panel, .range-selector, .focus-status) {
+  background: var(--hud-panel);
+  border: var(--hud-edge);
+  box-shadow: var(--hud-shadow);
+  border-radius: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.highway-screen .dashboard {
+  background: linear-gradient(180deg, #0d1c29bc, #050d16f7);
+  border: var(--hud-edge);
+  box-shadow: var(--hud-shadow), inset 0 2px #66e7da24;
+}
+.highway-screen .gear-value { text-shadow: 0 0 22px #61e6d449; }
+.highway-minimap {
+  border: 3px solid #102b36;
+  box-shadow: 0 0 0 1px #9de5d8ad, 0 8px 24px #0007;
+}
+.highway-route-card {
+  background: linear-gradient(120deg, #07513ff5, #062e29f5);
+  border-color: #b4f1db70;
+  box-shadow: var(--hud-shadow);
+  overflow-wrap: anywhere;
+}
+.highway-route-card .route-heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  text-transform: uppercase;
+  letter-spacing: .08em;
+  color: #abf5db;
+}
+.route-heading b { margin-left: auto; }
+.highway-progress { margin-top: 5px; background: #ffffff26; }
+.highway-progress i { background: #72ffd0; box-shadow: 0 0 8px #72ffd0; }
+.pilot-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: #bad6e3;
+  font: 700 10px var(--font-mono);
+  text-transform: uppercase;
+  letter-spacing: .14em;
+}
+.pilot-heading button { flex: none; padding: 5px 12px; }
+.pilot-heading button[aria-pressed="true"] { background: #354954; color: white; }
+.pilot-panel .pilot-modes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.pilot-modes button { font-weight: 600; overflow-wrap: anywhere; }
+.pilot-speed { padding-top: 7px; border-top: var(--hud-edge); }
+.pilot-speed strong { font: 700 22px var(--font-mono); }
+.pilot-speed small { font-size: 11px; color: #a9c2cf; }
+.pilot-speed button { flex: 0 0 24%; font-size: 18px; padding: 4px; }
+.pilot-panel input { cursor: pointer; margin: 0; }
+.pilot-gap strong { color: #8eead8; }
+.pilot-panel > small { line-height: 1.35; font-size: 11px; }
+.highway-screen button:focus-visible { outline: 2px solid #92ffec; outline-offset: -2px; }
+@media (hover: hover) {
+  .highway-screen button:hover { filter: brightness(1.2); }
+  .pilot-panel button:hover { border-color: #a6ebe2a1; }
+}
+
+.highway-screen.is-focused :is(.drive-settings, .highway-right-rail, .highway-route-card, .highway-fps) {
+  display: none;
+}
+.highway-screen .icon-button[aria-pressed="true"] { color: var(--accent); border-color: currentColor; }
+.focus-status {
+  position: absolute;
+  z-index: 4;
+  top: 86px;
+  right: 22px;
+  display: grid;
+  gap: 4px;
+  padding: 10px 14px;
+  font-size: 12px;
+  text-align: right;
+}
+.focus-status strong { color: var(--accent); }
+@media (max-width: 900px) {
+  .highway-screen .drive-title { display: none; }
+  .highway-screen .drive-top { padding: 14px 10px; gap: 4px; }
+  .highway-screen .drive-actions { gap: 4px; }
+  .highway-screen .icon-button { width: 34px; height: 34px; padding: 0; }
+  .highway-screen .drive-settings { top: 62px; }
+}
+@media (max-width: 480px) {
+  .highway-screen .drive-top .ghost-button { padding-inline: 6px; }
+  .pilot-modes button { font-size: 10px; padding-inline: 1px; }
+  .pilot-gap { grid-template-columns: 1fr; }
+  .pilot-gap small { display: none; }
+  .highway-route-card .route-heading { font-size: 9px; }
+}
+/* Keep the scrollable controls above the centered instrument cluster. */
+@media (min-width: 861px) and (max-width: 1680px) {
+  .highway-screen .highway-right-rail {
+    max-height: max(140px, calc(100dvh - 390px));
+    scrollbar-width: thin;
+    scrollbar-color: #568583 transparent;
+  }
+}

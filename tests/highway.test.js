@@ -257,31 +257,33 @@ test('following slider changes braking onset for both assists, without disabling
   }
 })
 
-test('Auto Drive holds 140 km/h on a gentle curve but slows for a tight bend', () => {
-  for (const angle of [0.08, 0.42]) {
-    const car = pilotVehicle()
-    const world = car.world
-    car.pilot.world = {
-      ...world,
-      pointAtDistance(distance) {
-        const point = world.pointAtDistance(distance)
-        return { ...point, heading: world.SPAWN.heading + (distance >= 80 ? angle : 0) }
-      },
+for (const mode of ['auto', 'aggressive', 'extreme']) {
+  test(`${mode} holds 200 km/h on a sweeping curve but slows for a tight bend`, () => {
+    for (const angle of [0.12, 0.42]) {
+      const car = pilotVehicle()
+      const world = car.world
+      car.pilot.world = {
+        ...world,
+        pointAtDistance(distance) {
+          const point = world.pointAtDistance(distance)
+          return { ...point, heading: world.SPAWN.heading + (distance >= 80 ? angle : 0) }
+        },
+      }
+      car.speed = 200 / 3.6
+      car.pilot.cars = []
+      car.pilot.configure({ setKmh: 200 }, car)
+      car.pilot.engage(mode, car)
+      const command = car.pilot.update(1 / 60, car, {})
+      if (angle === 0.12) {
+        assert.equal(car.pilot.target, car.speed)
+        assert.equal(command.brake, 0)
+      } else {
+        assert.equal(car.pilot.reason, 'Bend')
+        assert.ok(command.brake > 0)
+      }
     }
-    car.speed = 140 / 3.6
-    car.pilot.cars = []
-    car.pilot.configure({ setKmh: 140 }, car)
-    car.pilot.engage('auto', car)
-    const command = car.pilot.update(1 / 60, car, {})
-    if (angle === 0.08) {
-      assert.equal(car.pilot.target, car.speed)
-      assert.equal(command.brake, 0)
-    } else {
-      assert.equal(car.pilot.reason, 'Bend')
-      assert.ok(command.brake > 0)
-    }
-  }
-})
+  })
+}
 
 test('close follow permits a tighter approach but still brakes for rapid closing', () => {
   const car = pilotVehicle()
@@ -496,3 +498,22 @@ test('Extreme begins a clear pass early without tapping the brakes', () => {
   assert.equal(pilot.passing, lead)
   for (let i = 0; i < 180; i++) assert.equal(car.update(1 / 60, {}).brake, 0)
 })
+
+for (const mode of ['auto', 'aggressive', 'extreme']) {
+  test(`${mode} releases the previous following target when a pass opens`, () => {
+    const car = pilotVehicle()
+    const pilot = car.pilot
+    const lead = pilot.cars.find(n => n.holdsLane && n.lane.offset === 0)
+    lead.along = car.world.nearestRoad(car.x, car.z).along + 46
+    pilot.cars = [lead]
+    car.speed = 32
+    car.gear = 5
+    pilot.configure(mode, car)
+    pilot.setKmh = 160
+    pilot.reference = 28
+    for (let i = 0; i < 150; i++) {
+      assert.equal(car.update(1 / 60, {}).brake, 0)
+      assert.equal(pilot.passing, lead)
+    }
+  })
+}

@@ -26,7 +26,6 @@ function clearGap(distance, relativeSpeed, speed) {
 // lookahead. The approach envelope allows coasting before a tighter bend.
 export function bendLimit(world, along, speed) {
   const { step, length } = world.data
-  const lateralLimit = 3.3
   const deceleration = 3.5
   const preview = Math.max(step, speed * 0.6 + speed * speed / (2 * deceleration))
   const first = Math.max(1, Math.ceil((along - step / 2) / step))
@@ -37,6 +36,10 @@ export function bendLimit(world, along, speed) {
     const curvature = Math.abs(turn(heading - previous)) / step
     previous = heading
     if (curvature < 0.0001) continue
+    // Carry speed through sweeping curves, tapering back to the original
+    // cornering budget for tight bends (radius 250 m or less).
+    const sweep = clamp((0.004 - curvature) / 0.002, 0, 1)
+    const lateralLimit = 3.3 + 1.9 * sweep
     const distance = Math.max(0, at - along - Math.max(step / 2, speed * 0.6))
     limitSquared = Math.min(limitSquared, lateralLimit / curvature + 2 * deceleration * distance)
   }
@@ -321,7 +324,7 @@ export class HighwayPilot {
       if (!(npc.along > road.along && npc.along <= this.world.data.length)) return false
       if (auto && npc.lane.offset === this.lane) return true
       if (Math.abs(position(npc) - offset) >= 2.8) return false
-      if (this.extreme && this.change?.passing && npc === this.passing && npc.from == null) {
+      if (this.change?.passing && npc === this.passing && npc.from == null) {
         // Only retire the old lead when lateral progress and time to
         // clearance leave room for the pass. Keep watching the target lane.
         const separation = Math.abs(offset - position(npc))
@@ -342,12 +345,13 @@ export class HighwayPilot {
       const approach = 0.42 + this.closeFactor * 0.36 * clamp((spare - 3) / 10, 0, 1)
       const allowedClosing = this.aggressive
         ? spare * (0.75 + (this.extreme ? 1.35 : 0.85) * clamp(spare / 7, 0, 1)) : spare * approach
-      // Once committed, match the old leader rather than braking to rebuild
-      // a full cruising gap in the lane we are leaving.
+      // Coast rather than rebuilding headway during steering onset. Keep
+      // the leader for emergency braking until lateral movement is visible.
       const leaving = this.change?.passing && leader === this.passing &&
-        this.gap > 6 + closing * duration
-      target = Math.min(target, Math.max(0, leader.speed +
-        (leaving ? Math.max(0, allowedClosing) : allowedClosing)))
+        leader.from == null && this.change.time < 1 &&
+        this.gap > Math.max(6 + closing * duration, this.followDistance(v) * 0.6)
+      const followTarget = leader.speed + allowedClosing
+      target = Math.min(target, Math.max(leaving ? v : 0, followTarget))
     }
     if (target < this.setKmh / 3.6) this.reason = 'Traffic'
     let steer = input.steer ?? 0
@@ -372,6 +376,9 @@ export class HighwayPilot {
     // reduction in the target for traffic ahead.
     const acceleratingPast = this.extreme && this.passing && !this.reason
     const recovery = acceleratingPast ? 7 : this.extreme ? 4 : 2.2
+    // A previous queue may have left the filtered setpoint below our
+    // speed. Drop that deficit, not the ramp for further acceleration.
+    if (this.change?.passing && target >= v && this.reference < v) this.reference = v
     this.reference = Math.min(target, (this.reference ?? target) + recovery * dt)
     const error = this.reference - v
     const acceleration = (v - (this.lastSpeed ?? v)) / dt
