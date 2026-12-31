@@ -127,10 +127,10 @@ test('rear-end impacts reduce speed, count once and disable assists; reset repai
 test('Auto Drive passes a slower left-lane car on the right and returns after clearing it', () => {
   const car = pilotVehicle()
   const p = car.world.pointAtDistance(100)
-  car.teleport(p.x - Math.cos(p.heading) * 6.9, p.z - Math.sin(p.heading) * 6.9, p.heading)
+  car.teleport(p.x - Math.cos(p.heading) * 3.75, p.z - Math.sin(p.heading) * 3.75, p.heading)
   car.speed = 28
   car.gear = 5
-  const lead = car.pilot.cars.find(n => n.lane.offset === -6.9)
+  const lead = car.pilot.cars.find(n => n.lane.offset === -3.75)
   lead.along = 165
   car.pilot.cars = [lead]
   car.pilot.engage('auto', car)
@@ -143,29 +143,29 @@ test('Auto Drive passes a slower left-lane car on the right and returns after cl
   }
   assert.ok(passed)
   assert.equal(car.crashes, 0)
-  assert.equal(car.pilot.lane, -6.9)
+  assert.equal(car.pilot.lane, -3.75)
   assert.equal(car.pilot.change, null)
 })
 
 test('NPCs yield left smoothly and wait when the adjacent lane is occupied', () => {
   const { pilot } = pilotVehicle()
   const lead = pilot.cars.find(n => n.lane.offset === 0)
-  const blocking = pilot.cars.find(n => n.lane.offset === -6.9)
+  const blocking = pilot.cars.find(n => n.lane.offset === -3.75)
   lead.along = blocking.along = 60
   pilot.cars = [lead, blocking]
   pilot.advance(0.02, { along: 0 }, 0, 36)
   assert.equal(lead.offset, 0)
   pilot.cars = [lead]
   for (let i = 0; i < 80; i++) pilot.advance(0.02, { along: i * 0.72 }, 0, 36)
-  assert.ok(lead.offset < 0 && lead.offset > -6.9)
+  assert.ok(lead.offset < 0 && lead.offset > -3.75)
   for (let i = 80; i < 170; i++) pilot.advance(0.02, { along: i * 0.72 }, 0, 36)
-  assert.ok(Math.abs(lead.offset + 6.9) < 0.01)
+  assert.ok(Math.abs(lead.offset + 3.75) < 0.01)
 })
 
 test('a fast car approaching from behind blocks an Auto Drive lane change', () => {
   const { pilot } = pilotVehicle()
   const lead = pilot.cars.find(n => n.lane.offset === 0)
-  const rear = pilot.cars.find(n => n.lane.offset === 6.9)
+  const rear = pilot.cars.find(n => n.lane.offset === 3.75)
   lead.along = 150
   rear.along = 55
   rear.speed = 44
@@ -222,7 +222,7 @@ test('BMW Auto Drive holds 100 without repeated braking and gear hunting', () =>
 test('hesitant NPCs hold their lane before yielding and recheck adjacent traffic', () => {
   const { pilot } = pilotVehicle()
   const slow = pilot.cars.find(n => n.lane.offset === 0 && n.yieldDelay > 2)
-  const blocker = pilot.cars.find(n => n.lane.offset === -6.9)
+  const blocker = pilot.cars.find(n => n.lane.offset === -3.75)
   slow.along = 55
   pilot.cars = [slow]
   for (let i = 0; i < 100; i++) pilot.advance(0.02, { along: i * 0.66 }, 0, 33)
@@ -306,6 +306,23 @@ test('close follow permits a tighter approach but still brakes for rapid closing
   assert.ok(pilot.update(0.02, car, {}).brake > 0.5)
 })
 
+test('Aggressive builds throttle progressively and settles at cruise without braking', () => {
+  const car = pilotVehicle()
+  const pilot = car.pilot
+  pilot.cars = []
+  pilot.setKmh = 100
+  pilot.engage('aggressive', car)
+  for (let frame = 1; frame <= 120 * 15; frame++) {
+    const before = pilot.pedal
+    const state = car.update(1 / 120, {})
+    assert.ok(pilot.pedal - before <= 0.0071)
+    if (frame === 120) assert.ok(pilot.pedal > 0.8)
+    assert.equal(state.brake, 0)
+    assert.ok(car.speed * 3.6 < 102)
+  }
+  assert.ok(Math.abs(car.speed * 3.6 - 100) < 1.5)
+})
+
 test('Aggressive uses its own following gap and restores normal Auto Drive settings', () => {
   const car = pilotVehicle()
   const pilot = car.pilot
@@ -328,13 +345,13 @@ test('Aggressive uses its own following gap and restores normal Auto Drive setti
 test('Aggressive brakes late into ABS then settles behind a slower blocked lead car', () => {
   const car = pilotVehicle()
   const p = car.world.SPAWN
-  car.teleport(p.x + 6.9 * Math.cos(p.heading), p.z + 6.9 * Math.sin(p.heading), p.heading)
+  car.teleport(p.x + 3.75 * Math.cos(p.heading), p.z + 3.75 * Math.sin(p.heading), p.heading)
   car.speed = 38
   car.gear = 5
   const pilot = car.pilot
   pilot.configure({ setKmh: 137 }, car)
   pilot.configure('aggressive', car)
-  const lead = pilot.cars.find(n => n.lane.offset === 6.9)
+  const lead = pilot.cars.find(n => n.lane.offset === 3.75)
   Object.assign(lead, { along: 95, speed: 20, home: { speed: 20 }, cooldown: 100 })
   pilot.cars = [lead]
   pilot.cooldown = 100
@@ -364,9 +381,9 @@ test('lane holders stay put under prolonged pressure even with an empty passing 
 test('Extreme keeps a separate gap and reports a right-lane blocker', () => {
   const car = pilotVehicle()
   const p = car.world.SPAWN
-  car.teleport(p.x + 6.9 * Math.cos(p.heading), p.z + 6.9 * Math.sin(p.heading), p.heading)
+  car.teleport(p.x + 3.75 * Math.cos(p.heading), p.z + 3.75 * Math.sin(p.heading), p.heading)
   const pilot = car.pilot
-  const lead = pilot.cars.find(n => n.holdsLane && n.lane.offset === 6.9)
+  const lead = pilot.cars.find(n => n.holdsLane && n.lane.offset === 3.75)
   lead.along = 40
   const adjacent = pilot.cars.find(n => n.lane.offset === 0)
   adjacent.along = 2
@@ -392,11 +409,11 @@ test('Aggressive and Extreme pass a right-lane blocker after matching its speed'
   for (const mode of ['aggressive', 'extreme']) {
     const car = pilotVehicle()
     const p = car.world.pointAtDistance(100)
-    car.teleport(p.x + 6.9 * Math.cos(p.heading), p.z + 6.9 * Math.sin(p.heading), p.heading)
+    car.teleport(p.x + 3.75 * Math.cos(p.heading), p.z + 3.75 * Math.sin(p.heading), p.heading)
     car.speed = 30
     car.gear = 5
     const pilot = car.pilot
-    const lead = pilot.cars.find(n => n.holdsLane && n.lane.offset === 6.9)
+    const lead = pilot.cars.find(n => n.holdsLane && n.lane.offset === 3.75)
     lead.along = 130
     pilot.cars = [lead]
     pilot.configure({ setKmh: 140 }, car)
@@ -426,7 +443,7 @@ test('Aggressive waits for blocked lanes and retries when the gap opens', () => 
   assert.equal(pilot.change, null)
   pilot.cars = [right, lead]
   pilot.planLane(1 / 60, { along: 100 }, 0, 24, 35)
-  assert.equal(pilot.lane, -6.9)
+  assert.equal(pilot.lane, -3.75)
 })
 
 test('Normal never passes left; aggressive presets immediately choose the open left lane', () => {
@@ -441,7 +458,7 @@ test('Normal never passes left; aggressive presets immediately choose the open l
     pilot.configure(mode, car)
     pilot.planLane(1 / 60, { along: 100 }, 0, 24, 35)
     if (mode !== 'auto') {
-      assert.equal(pilot.lane, -6.9)
+      assert.equal(pilot.lane, -3.75)
       continue
     }
     for (let i = 0; i < 300; i++) pilot.planLane(1 / 60, { along: 100 }, 0, 24, 35)
@@ -449,7 +466,7 @@ test('Normal never passes left; aggressive presets immediately choose the open l
     assert.equal(pilot.passStatus, 'Waiting for right lane')
     pilot.cars = [lead]
     pilot.planLane(1 / 60, { along: 100 }, 0, 24, 35)
-    assert.equal(pilot.lane, 6.9)
+    assert.equal(pilot.lane, 3.75)
   }
 })
 
@@ -463,7 +480,7 @@ test('high set speed does not veto an open passing gap at matched speed', () => 
   pilot.cars = [lead, right]
   pilot.configure('auto', car)
   pilot.planLane(1 / 60, { along: 100 }, 0, 24, 250 / 3.6)
-  assert.equal(pilot.lane, 6.9)
+  assert.equal(pilot.lane, 3.75)
   assert.equal(pilot.passing, lead)
 })
 
@@ -482,6 +499,67 @@ test('repair returns to the local highway, stopped, without restarting the trip'
   assert.equal(car.fuel, 12)
   assert.equal(car.pilot.setKmh, 210)
   assert.ok(Math.cos(car.heading - point.heading) > 0.99)
+})
+
+test('Extreme finds a tight flowing gap but rejects rapidly closing rear traffic', () => {
+  const car = pilotVehicle()
+  const pilot = car.pilot
+  pilot.configure('extreme', car)
+  const lead = pilot.cars.find(n => n.lane.offset === 0)
+  const rear = pilot.cars.find(n => n.lane.offset > 0)
+  const left = pilot.cars.find(n => n.lane.offset < 0)
+  Object.assign(lead, { along: 122, speed: 20 })
+  Object.assign(rear, { along: 84, speed: 35 })
+  left.along = 101
+  pilot.cars = [rear, left, lead]
+  pilot.planLane(1 / 120, { along: 100 }, 0, 25, 45)
+  assert.equal(pilot.change, null)
+  rear.speed = 25
+  pilot.planLane(1 / 120, { along: 100 }, 0, 25, 45)
+  assert.equal(pilot.lane, 3.75)
+})
+
+test('Extreme can start a pass from crawling speed in dense traffic', () => {
+  for (const world of Object.values(HIGHWAY_WORLDS)) {
+    const car = pilotVehicle(world)
+    const pilot = car.pilot
+    pilot.configure('extreme', car)
+    pilot.setKmh = 220
+    for (const npc of pilot.cars) npc.along *= 0.4
+    let moves = 0
+    for (let i = 0; i < 120 * 60; i++) {
+      const lane = pilot.lane
+      car.update(1 / 120, {})
+      if (lane !== pilot.lane) moves++
+      if (i === 0) assert.ok(pilot.change)
+    }
+    assert.equal(car.crashes, 0)
+    assert.ok(moves >= 3)
+    assert.equal(pilot.mode, 'auto')
+  }
+})
+
+test('Extreme clears a slower left-lane car without braking into an open right lane', () => {
+  for (const [speed, distance] of [[40, 40], [44, 46], [50, 56], [25, 16]]) {
+    const car = pilotVehicle()
+    const p = car.world.pointAtDistance(100)
+    car.teleport(p.x - 3.75 * Math.cos(p.heading), p.z - 3.75 * Math.sin(p.heading), p.heading)
+    car.speed = speed
+    car.gear = 5
+    const pilot = car.pilot
+    pilot.configure('extreme', car)
+    pilot.setKmh = 220
+    const lead = pilot.cars.find(n => n.lane.offset < 0)
+    Object.assign(lead, { along: 100 + distance, holdsLane: true })
+    pilot.cars = [lead]
+    for (let i = 0; i < 300; i++) {
+      const state = car.update(1 / 120, {})
+      assert.equal(state.brake, 0, `${speed} m/s at frame ${i}: ${pilot.reason}`)
+    }
+    assert.equal(pilot.lane, 0)
+    assert.equal(car.crashes, 0)
+    assert.ok(car.world.nearestRoad(car.x, car.z).distance < 0.65)
+  }
 })
 
 test('Extreme begins a clear pass early without tapping the brakes', () => {

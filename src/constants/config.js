@@ -4,6 +4,16 @@
  */
 
 export const ENGINES = {
+  'flux-4': {
+    id: 'flux-4', name: 'Quad Motor · 2 MW', shortName: 'Flux 4', badge: 'EV',
+    layout: '4 motors', induction: 'electric', electric: true, displacement: 0, cylinders: 0,
+    idleRpm: 0, redline: 24000, maxRpm: 24500,
+    character: 'Instant AWD torque, a single reduction gear and regenerative braking.',
+    torqueCurve: Array.from({ length: 49 }, (_, i) => ({
+      rpm: i * 500, torque: Math.min(2400, 2000 * 9549 / Math.max(1, i * 500)),
+    })),
+    sound: { profile: 'electric' },
+  },
   'inline-4': {
     id: 'inline-4',
     name: '2.0L Turbo I4',
@@ -430,9 +440,17 @@ export const TRANSMISSIONS = {
     kickdownImprovement: 0.06, kickdownSkipDelay: 0.025, creepAcceleration: 0.24,
     unpreparedShiftDelay: 0.05,
   },
+  direct: {
+    id: 'direct', name: 'Single-speed reduction', shortName: 'Direct drive',
+    type: 'automatic', kind: 'electric', gearRatios: [1], reverseRatio: 1,
+    finalDrive: 5.2, shiftDuration: 0, shiftUpFraction: 1, shiftDownFraction: 0,
+    description: 'Fixed 5.2:1 reduction. Continuous power with no shift interruptions.',
+  },
 }
 
-export const ALL_TRANSMISSIONS = Object.freeze(Object.keys(TRANSMISSIONS))
+// Dedicated EV reduction gears cannot be swapped into combustion cars.
+export const ALL_TRANSMISSIONS = Object.freeze(Object.keys(TRANSMISSIONS)
+  .filter(id => TRANSMISSIONS[id].kind !== 'electric'))
 
 export const TYRES = {
   street: {
@@ -612,6 +630,15 @@ export const CARS = [
     dragCd: 0.16, frontalArea: 2.05, wheelRadius: 0.38, seats: 2,
     engines: ['vr38-1200'], defaultEngine: 'vr38-1200',
     transmissions: ALL_TRANSMISSIONS, defaultTransmission: 'pdk',
+  },
+  {
+    id: 'volt-r', name: 'Volt R', className: 'Electric Hypercar', electric: true,
+    tagline: 'Quad-motor AWD · 2 MW · 600 km/h Extreme target · arcade endurance battery.',
+    bodyStyle: 'gt', wheelbase: 2.82, color: '#16d5be', accent: '#a6fff2',
+    mass: 1720, fuelCapacity: 2200, drivetrain: 'AWD', grip: 1.85,
+    dragCd: 0.21, frontalArea: 1.88, wheelRadius: 0.36, seats: 2,
+    engines: ['flux-4'], defaultEngine: 'flux-4',
+    transmissions: ['direct'], defaultTransmission: 'direct',
   },
 ]
 

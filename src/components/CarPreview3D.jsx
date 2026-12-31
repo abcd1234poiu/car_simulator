@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import * as THREE from 'three'
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { createCarModel } from '../engine/carModel.js'
 import { disposeCarVisual, loadGlbCarModel } from '../engine/glbCar.js'
 import { CarSilhouette } from './CarSilhouette.jsx'
@@ -23,6 +24,13 @@ export function CarPreview3D({ car }) {
 
     const scene = new THREE.Scene()
     scene.background = new THREE.Color(0x101822)
+    const studio = new RoomEnvironment()
+    const pmrem = new THREE.PMREMGenerator(renderer)
+    const reflections = pmrem.fromScene(studio, 0.035)
+    scene.environment = reflections.texture
+    scene.environmentIntensity = 0.65
+    studio.dispose()
+    pmrem.dispose()
     scene.add(new THREE.HemisphereLight(0xe8f1ff, 0x344552, 2.5))
     const key = new THREE.DirectionalLight(0xffead0, 3)
     key.position.set(-3, 7, -5)
@@ -80,6 +88,7 @@ export function CarPreview3D({ car }) {
       observer.disconnect()
       disposeCarVisual(activeGroup)
       if (activeGroup !== fallback.group) disposeCarVisual(fallback.group)
+      reflections.dispose()
       renderer.dispose()
       canvas.style.opacity = '0'
     }

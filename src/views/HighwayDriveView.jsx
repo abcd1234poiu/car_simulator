@@ -1,22 +1,49 @@
+import { loadCorridor } from '../maps/eastCoast.js'
+import { Camera } from 'lucide-react'
+import { forecastMode, weatherUrl } from '../maps/routeWeather.js'
 import { useEffect, useRef, useState } from 'react'
 import { Scan, PanelsTopLeft, Navigation, ChevronLeft, Sun, Moon, Map, Pause, Play, RotateCcw, Volume2, VolumeX, X } from 'lucide-react'
 import { HighwayScene } from '../engine/highwayScene.js'
 import { useDrivingSession } from '../hooks/useDrivingSession.js'
 import { HIGHWAY_WORLDS } from '../maps/highwayWorld.js'
 import { HighwayMap } from '../maps/HighwayMap.jsx'
+import { highwayGuide } from '../maps/highwayGuide.js'
+import { TRAFFIC_LEVELS } from '../engine/highwayPilot.js'
 import { Dashboard } from '../components/Dashboard.jsx'
 import { TouchControls } from '../components/TouchControls.jsx'
 import '../styles/drive.css'
 import '../styles/highway.css'
 
-export function HighwayDriveView({ session, audio, muted, onToggleMute, onExit }) {
+export function HighwayDriveView(props) {
+  const id = props.session.routeDirection
+  const [world, setWorld] = useState(HIGHWAY_WORLDS[id])
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    if (HIGHWAY_WORLDS[id]) return
+    let active = true
+    loadCorridor(id).then(result => { if (active) setWorld(result) })
+      .catch(() => { if (active) setFailed(true) })
+    return () => { active = false }
+  }, [id])
+  if (!world) return <div className="pause-overlay"><div className="pause-card">
+    <p>{failed ? 'Route unavailable. Check your connection or choose an offline PLUS route.' : 'Loading road geometry and elevation…'}</p>
+    <button className="ghost-button" onClick={props.onExit}>Back to fleet</button>
+  </div></div>
+  return <HighwaySession {...props} world={world} />
+}
+
+function HighwaySession({ session, audio, muted, onToggleMute, onExit, world }) {
   const { car, engine, transmission, aspiration, tyre, suspension, routeDirection } = session
-  const world = HIGHWAY_WORLDS[routeDirection] ?? HIGHWAY_WORLDS.north
+  const title = world.data.title ?? (routeDirection === 'south' ? 'PLUS Southbound' : 'PLUS Northbound')
   const canvasRef = useRef(null)
   const sceneRef = useRef(null)
+  const [view, setView] = useState('Chase')
   const [sceneError, setSceneError] = useState(false)
   const [mapOpen, setMapOpen] = useState(false)
   const [focusView, setFocusView] = useState(false)
+  const [buildingStatus, setBuildingStatus] = useState('')
+  const [weather, setWeather] = useState('clear')
+  const [report, setReport] = useState('')
   const [night, setNight] = useState(true)
   const [fps, setFps] = useState(0)
   const {
@@ -40,6 +67,10 @@ export function HighwayDriveView({ session, audio, muted, onToggleMute, onExit }
   }, [car, world])
 
   useEffect(() => {
+    if (sceneRef.current) sceneRef.current.view = view
+  }, [view, car, world])
+
+  useEffect(() => {
     const timer = window.setInterval(() => {
       const frameTime = sceneRef.current?.frameTime
       setFps(frameTime ? Math.round(1000 / frameTime) : 0)
@@ -49,10 +80,37 @@ export function HighwayDriveView({ session, audio, muted, onToggleMute, onExit }
 
   const road = world.nearestRoad(telemetry.x, telemetry.z)
   const along = road?.along ?? 0
+  const guide = highwayGuide(world, along)
+  const regionKm = Math.round(along / 25000) * 25
+  useEffect(() => {
+    if (weather !== 'live') {
+      sceneRef.current?.setWeather(weather)
+      return
+    }
+    const controller = new AbortController()
+    async function refresh() {
+      try {
+        const response = await fetch(weatherUrl(world, regionKm), { signal: controller.signal })
+        if (!response.ok) throw new Error('Forecast unavailable')
+        const { current } = await response.json()
+        if (controller.signal.aborted) return
+        const mode = forecastMode(current.weather_code)
+        sceneRef.current?.setWeather(mode)
+        setReport(mode + ' · ' + current.temperature_2m + ' °C')
+      } catch {
+        if (!controller.signal.aborted) {
+          sceneRef.current?.setWeather('clear')
+          setReport('Offline · clear')
+        }
+      }
+    }
+    refresh()
+    const timer = setInterval(refresh, 900000)
+    return () => { clearInterval(timer); controller.abort() }
+  }, [weather, world, regionKm, car])
   const remainingKm = Math.max(0, (world.data.length - along) / 1000)
   const progress = Math.min(100, along / world.data.length * 100)
-  const label = world.labelAt(telemetry.x, telemetry.z)
-  const to = routeDirection === 'south' ? 'Johor Bahru' : 'Bukit Kayu Hitam'
+  const to = world.data.to ?? (routeDirection === 'south' ? 'Johor Bahru' : 'Bukit Kayu Hitam')
 
   const assistLabel = telemetry.assist === 'auto'
     ? telemetry.extreme ? 'Extreme' : telemetry.aggressive ? 'Aggressive' : 'Auto Drive'
@@ -69,13 +127,18 @@ export function HighwayDriveView({ session, audio, muted, onToggleMute, onExit }
       <button type="button" className="ghost-button" onClick={onExit}><ChevronLeft size={18} /> Fleet</button>
       <div className="drive-title">
         <span className="drive-car" style={{ '--car-color': car.color }}>{car.name}</span>
-        <span className="drive-config">PLUS {routeDirection === 'south' ? 'Southbound' : 'Northbound'} · {label}</span>
+        <span className="drive-config">{title} · {guide.current}</span>
       </div>
       <div className="drive-actions">
         <button type="button" className="icon-button" aria-pressed={focusView}
           title={focusView ? 'Show driving controls' : 'Focus view'}
           aria-label="Focus view" onClick={() => setFocusView(value => !value)}>
           {focusView ? <PanelsTopLeft size={18} /> : <Scan size={18} />}
+        </button>
+        <button type="button" className="icon-button" title={`${view} view · Change camera`}
+          aria-label={`${view} view · Change camera`}
+          onClick={() => setView(v => ({ Chase: 'Wide', Wide: 'Bumper', Bumper: 'Chase' })[v])}>
+          <Camera size={18} />
         </button>
         <button type="button" className="icon-button" aria-label={night ? 'Switch to daylight' : 'Switch to night'}
           onClick={() => { sceneRef.current?.setNight(!night); setNight(!night) }}>
@@ -91,14 +154,26 @@ export function HighwayDriveView({ session, audio, muted, onToggleMute, onExit }
       </div>
     </header>
     <div className="highway-navigation">
-      <div className="highway-minimap"><HighwayMap world={world} telemetry={telemetry} /></div>
-      <div className="highway-route-card">
-        <span className="route-heading"><Navigation size={13} /> PLUS · {routeDirection === 'south' ? 'Southbound' : 'Northbound'}
+      <section className="highway-route-card" aria-label="Highway directions">
+        <span className="route-heading"><i className="route-shield">{guide.code}</i> {title.replace(/^E8 · /, '')}
           <b>{Math.floor(progress)}%</b></span>
-        <strong>{label}</strong>
+        <div className="route-place"><em>Now</em>{guide.current}</div>
+        <div className="route-place"><em>{guide.meters ? 'Next' : 'End'}</em>
+          <strong>{guide.next}</strong>
+          <b>{guide.meters < 1000 ? `${Math.ceil(guide.meters)} m` : `${(guide.meters / 1000).toFixed(1)} km`}</b>
+        </div>
+        <div className="route-facts"><Navigation size={12} />
+          {guide.exit && <b>EXIT {guide.exit}</b>}
+          {Math.round(world.pointAtDistance(along).y)} m elevation
+        </div>
+        {world.data.flat && <small>Elevation offline · flat road</small>}
+        {weather === 'live' && <small>{report || 'Checking forecast…'} · Open-Meteo</small>}
         <small>To {to} · {remainingKm.toFixed(1)} km left</small>
         <div className="highway-progress"><i style={{ width: `${progress}%` }} /></div>
-      </div>
+      </section>
+      <button type="button" className="highway-minimap" aria-label="Expand navigation map" onClick={() => setMapOpen(true)}>
+        <HighwayMap world={world} telemetry={telemetry} guide={guide} />
+      </button>
     </div>
     {focusView && <div className="focus-status">
       <strong>{assistLabel}</strong>
@@ -131,7 +206,7 @@ export function HighwayDriveView({ session, audio, muted, onToggleMute, onExit }
           <strong>{telemetry.cruiseKmh} <small>km/h</small></strong>
           <button type="button" aria-label="Increase cruise speed" onClick={() => configurePilot(5)}>+</button>
         </div>
-        <input type="range" aria-label="Cruise target speed in km/h" min="30" max="500" step="5"
+        <input type="range" aria-label="Cruise target speed in km/h" min="30" max={car.electric ? 600 : 500} step="5"
           value={telemetry.cruiseKmh} style={{ width: '100%', accentColor: 'var(--accent)' }}
           onChange={event => configurePilot({ setKmh: Number(event.target.value) })} />
         <label className="pilot-gap">
@@ -141,6 +216,13 @@ export function HighwayDriveView({ session, audio, muted, onToggleMute, onExit }
             max={telemetry.extreme ? 0.25 : telemetry.aggressive ? 0.5 : 3} step={telemetry.extreme ? 0.05 : 0.1} aria-label="Following gap in seconds"
             value={telemetry.headway} onChange={event => configurePilot({ headway: Number(event.target.value) })} />
           <small>Close · {telemetry.extreme ? '0.05' : '0.1'} s</small><small>Far · {telemetry.extreme ? '0.25' : telemetry.aggressive ? '0.5' : '3.0'} s</small>
+        </label>
+        <label className="pilot-gap">
+          <span>Traffic</span><strong>{TRAFFIC_LEVELS[telemetry.trafficDensity]}</strong>
+          <input type="range" min="0" max={TRAFFIC_LEVELS.length - 1} step="1"
+            aria-label="Traffic density" aria-valuetext={TRAFFIC_LEVELS[telemetry.trafficDensity]}
+            value={telemetry.trafficDensity} onChange={event => configurePilot({ density: Number(event.target.value) })} />
+          <small>Empty</small><small>Heavy</small>
         </label>
         <small>{telemetry.assist === 'off' ? 'ACC: speed · Auto: speed + steering'
           : (telemetry.assist === 'auto' ? telemetry.pilotMove ?? 'Lane centering' : 'Steer manually') +
@@ -166,7 +248,7 @@ export function HighwayDriveView({ session, audio, muted, onToggleMute, onExit }
         </button>
       <button type="button" className={`setting-toggle ${!telemetry.tractionControl ? 'is-danger' : ''}`}
         onClick={toggleTractionControl}>TSC {telemetry.tractionControl ? 'ON' : 'OFF'}</button>
-      {transmission.type !== 'manual' && <button type="button" className="setting-toggle"
+      {!car.electric && transmission.type !== 'manual' && <button type="button" className="setting-toggle"
         onClick={toggleGearboxMode}>{telemetry.gearboxMode === 'D' ? 'D · AUTO' : 'M · MANUAL'}</button>}
       <button type="button" className="setting-toggle" onClick={() => tuneSuspension({
         spring: telemetry.suspension.spring > 0.7 ? 0.35 : 0.85,
@@ -178,9 +260,9 @@ export function HighwayDriveView({ session, audio, muted, onToggleMute, onExit }
     <div className="drive-bottom"><Dashboard car={car} engine={engine} aspiration={aspiration}
       transmission={transmission} telemetry={telemetry} shiftPulse={shiftPulse}
       onSprintStart={startSprint} onSprintReset={resetSprint} ignitionControls={ignitionControls} ignitionLabel={ignitionLabel} ignitionSweep={ignitionSweep} tyre={tyre} onRefuel={refuel} /></div>
-    {mapOpen && <div className="highway-map-modal" role="dialog" aria-label="PLUS highway map">
+    {mapOpen && <div className="highway-map-modal" role="dialog" aria-label="Highway map">
       <div className="highway-map-panel">
-        <div className="highway-map-head"><div><span>THE LONG WAY NORTH</span><strong>PLUS HIGHWAY · {routeDirection === 'south' ? 'SOUTHBOUND' : 'NORTHBOUND'}</strong></div>
+        <div className="highway-map-head"><div><span>ROUTE OVERVIEW</span><strong>{title}</strong></div>
           <button type="button" className="icon-button" onClick={() => setMapOpen(false)} aria-label="Close highway map"><X size={20} /></button></div>
         <HighwayMap world={world} telemetry={telemetry} overview onPick={(point) => { teleport(point); setMapOpen(false) }} />
         <div className="highway-map-stops">
@@ -188,16 +270,36 @@ export function HighwayDriveView({ session, audio, muted, onToggleMute, onExit }
             teleport(point); setMapOpen(false)
           }}>{point.name}</button>)}
         </div>
-        <small>Map data © OpenStreetMap contributors · Elevation: AWS Terrain Tiles (SRTM). Click the route to teleport.</small>
+        <small>Click the route to teleport. <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap contributors · ODbL</a> · AWS Terrain Tiles (SRTM)
+          {HIGHWAY_WORLDS[routeDirection] && <> · PLUS routes: <a href="https://kelana.ridhuandaud.my/">Berkelana · Muhammad Ridhuan Daud</a></>}
+          {' · '}Camera inspiration: <a href="https://github.com/Leonxlnx/Strada">Strada · Leonxlnx and contributors</a></small>
       </div>
     </div>}
     {paused && <div className="pause-overlay"><div className="pause-card">
       <span className="eyebrow">SIMULATION PAUSED</span><h2>Take a breath.</h2>
       <p>W / ↑ accelerate · S / ↓ brake · A / D steer · I power / hold to start / off · G gearbox · P pause · map button above</p>
+      <div className="route-weather">
+        <button type="button" className="ghost-button" disabled={buildingStatus === 'Loading…'}
+          onClick={async () => {
+            setBuildingStatus('Loading…')
+            try {
+              const count = await sceneRef.current.loadBuildings(along)
+              setBuildingStatus(count + ' nearby footprints')
+            } catch { setBuildingStatus('OSM unavailable') }
+          }}>Load local buildings · 650 m</button>
+        <small>{buildingStatus || '© OpenStreetMap contributors'}</small>
+      </div>
+      <label className="route-weather">Highway weather
+        <select value={weather} onChange={event => { setReport(''); setWeather(event.target.value) }}>
+          <option value="clear">Clear</option><option value="cloudy">Overcast</option>
+          <option value="rain">Rain</option><option value="live">Live · route area</option>
+        </select>
+      </label>
+      <small>Live uses the simulated route, not GPS. Forecast adapted from <a href="https://open-meteo.com/" target="_blank" rel="noreferrer">Open-Meteo</a> · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">CC BY 4.0</a>.</small>
       <div className="pause-actions"><button type="button" className="start-button compact" onClick={togglePause}><Play size={18} /> Resume</button>
         <button type="button" className="ghost-button" onClick={repair}>Repair &amp; Respawn Here</button>
         <button type="button" className="ghost-button" onClick={reset}><RotateCcw size={16} /> Restart</button>
-        <button type="button" className="ghost-button" onClick={refuel}>Refuel</button>
+        <button type="button" className="ghost-button" onClick={refuel}>{car.electric ? 'Charge' : 'Refuel'}</button>
       </div>
     </div></div>}
   </div>

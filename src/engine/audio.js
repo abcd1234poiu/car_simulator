@@ -317,7 +317,7 @@ export class EngineAudio {
   applyMasterGain(value, timeConstant = 0.12) {
     if (!this.context || !this.nodes) return
     const now = this.context.currentTime
-    const target = this.muted ? 0 : value * this.volume
+    const target = this.muted || this.engine?.electric ? 0 : value * this.volume
     this.nodes.master.gain.cancelScheduledValues(now)
     this.nodes.master.gain.setTargetAtTime(target, now, timeConstant)
   }
@@ -355,7 +355,7 @@ export class EngineAudio {
   }
 
   configureVoice() {
-    if (!this.nodes || !this.engine) return
+    if (!this.nodes || !this.engine || this.engine.electric) return
     const baseSound = this.engine.sound
     this.baseAspiration = defaultAspirationForEngine(this.engine)
     if (!this.aspiration) this.aspiration = this.baseAspiration
@@ -426,6 +426,7 @@ export class EngineAudio {
   }
 
   startSampleEngine() {
+    if (this.engine?.electric) return
     if (!this.context || !this.nodes || !this.started) return
     this.stopSampleEngine()
     if (this.soundBank === 'recorded') {
@@ -498,6 +499,17 @@ export class EngineAudio {
     this.sampleFilter = null
   }
 
+  startMotor(ctx) {
+    this.applyMasterGain(0, 0.01)
+    const motor = ctx.createOscillator()
+    const level = ctx.createGain()
+    level.gain.value = 0
+    motor.connect(level).connect(this.nodes.starterBus)
+    motor.start()
+    this.motor = { motor, level }
+    return true
+  }
+
   start(engine, aspiration) {
     this.engine = engine ?? this.engine
     if (!this.engine) return false
@@ -513,6 +525,7 @@ export class EngineAudio {
 
     const flare = this.ignitionCatch
     this.ignitionCatch = false
+    if (this.engine.electric) return this.startMotor(ctx)
     this.ensureEngineSamples(ctx)
     if ((this.soundBank === 'recorded' && this.recordedBuffers) ||
       (this.soundBank === 'classic' && this.sampleBuffers)) this.startSampleEngine()
@@ -745,7 +758,7 @@ export class EngineAudio {
     this.started = false
     this.paused = false
     this.ignitionCatch = true
-    this.playStarter()
+    if (!this.engine.electric) this.playStarter()
     return true
   }
 
@@ -792,6 +805,13 @@ export class EngineAudio {
   update({ rpm = 900, throttle = 0, boost = 0, limiter = false,
     shiftEvent = null, speedKmh = 0, offRoad = false, gear = 1, dt = 0 }) {
     if (!this.started || !this.context || !this.engine || !this.nodes) return
+    if (this.motor) {
+      const { motor, level } = this.motor
+      const now = this.context.currentTime
+      motor.frequency.setTargetAtTime(78 + rpm * 0.047, now, 0.04)
+      level.gain.setTargetAtTime(Math.min(1, rpm / 900) * (0.018 + throttle * 0.057), now, 0.06)
+      return
+    }
 
     this.lastState = { rpm, throttle, boost, limiter, speedKmh, offRoad }
     const nodes = this.nodes
@@ -923,10 +943,13 @@ export class EngineAudio {
     this.stopPreview()
     this.started = true
     this.paused = false
-    this.ensureEngineSamples(ctx)
-    if ((this.soundBank === 'recorded' && this.recordedBuffers) ||
-      (this.soundBank === 'classic' && this.sampleBuffers)) this.startSampleEngine()
-    this.applyMasterGain(0.85, 0.2)
+    if (engine.electric) this.startMotor(ctx)
+    else {
+      this.ensureEngineSamples(ctx)
+      if ((this.soundBank === 'recorded' && this.recordedBuffers) ||
+        (this.soundBank === 'classic' && this.sampleBuffers)) this.startSampleEngine()
+      this.applyMasterGain(0.85, 0.2)
+    }
 
     const startedAt = performance.now()
     const tick = (now) => {
@@ -942,6 +965,13 @@ export class EngineAudio {
   }
 
   stopPreview() {
+    if (this.motor) {
+      const { motor, level } = this.motor
+      level.gain.setTargetAtTime(0, this.context.currentTime, 0.015)
+      motor.onended = () => level.disconnect()
+      motor.stop(this.context.currentTime + 0.08)
+      this.motor = null
+    }
     if (this.previewFrame) {
       cancelAnimationFrame(this.previewFrame)
       this.previewFrame = null

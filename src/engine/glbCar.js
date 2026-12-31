@@ -77,16 +77,25 @@ function cloneMaterials(model, car) {
     const materials = Array.isArray(original) ? original : [original]
     const cloned = materials.map((material) => {
       if (!materialCache.has(material)) {
-        const copy = material.clone()
-        const name = normalize(copy.name)
+        const name = normalize(material.name)
         const bmwPaint = name === 'carpaint'
         const bmwAccent = name.startsWith('carpaint') && !bmwPaint
-        const bodyPaint = bmwPaint || name === 'primary' ||
+        const bodyPaint = name === 'primary' ||
           (name.includes('paint') && !name.includes('interior') && !name.includes('calliper'))
-        if (bmwPaint || bodyPaint) {
-          copy.color.set(car.color)
-        } else if (bmwAccent) {
-          copy.color.set(car.accent ?? car.color)
+        // Preserve the GLB's base maps while adding a separate glossy lacquer layer.
+        const copy = bodyPaint && material.isMeshStandardMaterial && !material.isMeshPhysicalMaterial
+          ? THREE.MeshStandardMaterial.prototype.copy.call(new THREE.MeshPhysicalMaterial(), material)
+          : material.clone()
+        if (bodyPaint) {
+          copy.color.set(bmwAccent ? car.accent ?? car.color : car.color)
+          if (copy.isMeshStandardMaterial) {
+            copy.roughness = 0.24
+            copy.metalness = 0.38
+            if (copy.isMeshPhysicalMaterial) {
+              copy.clearcoat = 0.9
+              copy.clearcoatRoughness = 0.12
+            }
+          }
         }
         if (name === 'redlight' || name.includes('redglass') || name.includes('rearlight')) {
           copy.emissive = new THREE.Color(0xff1408)
@@ -107,12 +116,13 @@ function cloneMaterials(model, car) {
           name === 'glasss2222' || name === 'glass'
         if (glass) {
           copy.transparent = true
-          copy.opacity = Math.min(copy.opacity ?? 1, 0.46)
+          copy.color.multiply(new THREE.Color(0xb2cad7))
+          copy.opacity = Math.min(copy.opacity ?? 1, 0.58)
           copy.depthWrite = false
-          copy.roughness = Math.min(copy.roughness ?? 0.2, 0.2)
+          copy.roughness = Math.min(copy.roughness ?? 0.2, 0.11)
           copy.metalness = Math.max(copy.metalness ?? 0, 0.35)
         }
-        copy.envMapIntensity = 1
+        copy.envMapIntensity = glass ? 1.35 : bodyPaint ? 1.15 : 1
         materialCache.set(material, copy)
       }
       return materialCache.get(material)
@@ -322,6 +332,7 @@ export async function loadGlbCarModel(car) {
 
   wrapper.userData = {
     glbModel: true,
+    bodyLength: size.z,
     brakeLightMaterial,
     headlightMaterial,
     tailLightMaterial,

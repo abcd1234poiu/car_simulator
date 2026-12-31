@@ -37,7 +37,7 @@ const CONTROL_ROWS = [
   ['R', 'Return to spawn & restart shift'],
   ['P / Esc', 'Pause'],
   ['I', 'Power / hold to start / off'],
-  ['U', 'Refuel'],
+  ['U', 'Refuel / Charge'],
   ['M', 'Mute sound'],
 ]
 
@@ -332,7 +332,7 @@ export function DriveView({ session, audio, muted, onToggleMute, onExit }) {
           onClick={toggleTractionControl} aria-pressed={!telemetry.tractionControl}>
           TSC {telemetry.tractionControl ? 'ON' : 'OFF'}
         </button>
-        {transmission.type !== 'manual' && (
+        {!car.electric && transmission.type !== 'manual' && (
           <button type="button" className="setting-toggle" onClick={toggleGearboxMode}
             aria-label={`Gearbox ${telemetry.gearboxMode} mode. Switch to ${telemetry.gearboxMode === 'D' ? 'manual' : 'drive'} mode`}>
             {telemetry.gearboxMode === 'D' ? 'D · AUTO' : 'M · MANUAL'}

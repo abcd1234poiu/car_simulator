@@ -168,6 +168,10 @@ export class VehiclePhysics {
   }
 
   pressIgnition() {
+    if (this.engine.electric) {
+      this.setIgnition(!this.ignition && !this.fuelStarved)
+      return this.ignitionStage
+    }
     if (this.ignitionStage === 'off') {
       this.ignitionStage = 'powered'
     } else if (this.ignitionStage === 'powered') {
@@ -327,7 +331,7 @@ export class VehiclePhysics {
   }
 
   setGearboxMode(mode) {
-    if (this.transmission.type === 'manual' || !['D', 'M'].includes(mode)) return false
+    if (this.engine.electric || this.transmission.type === 'manual' || !['D', 'M'].includes(mode)) return false
     this.gearboxMode = mode
     if (mode === 'M' && this.transmission.type === 'cvt' && this.gear > 0) {
       this.gear = this.closestCvtGear()
@@ -415,7 +419,7 @@ export class VehiclePhysics {
     this.brake = approach(this.brake, brakeTarget, step, brakeTarget > this.brake ? 12 : 16)
     this.clutch = approach(this.clutch, clutchTarget, step, 20)
     this.steer = approach(this.steer, steerTarget, step,
-      Math.abs(steerTarget) < Math.abs(this.steer) ? 17 : 12)
+      this.engine.electric && this.pilot?.extreme ? 32 : Math.abs(steerTarget) < Math.abs(this.steer) ? 17 : 12)
     this.shiftCooldown = Math.max(0, this.shiftCooldown - step)
     this.shiftTimer = Math.max(0, this.shiftTimer - step)
     this.shiftEvent = this.pendingShiftEvent
@@ -517,7 +521,7 @@ export class VehiclePhysics {
       ? Math.min(1, this.upshiftHold + step) : 0
 
     // --- Automatic shifting ------------------------------------------------
-    if (driving && this.transmission.type !== 'cvt' && this.shiftCooldown <= 0) {
+    if (driving && this.gearCount > 1 && this.transmission.type !== 'cvt' && this.shiftCooldown <= 0) {
       // Shift points depend on pedal demand: gentle cruising short-shifts, while
       // wide-open throttle holds a gear near its performance shift point.
       const demand = Math.max(this.throttle, throttleTarget, pedal) ** 2.1
@@ -612,6 +616,7 @@ export class VehiclePhysics {
         clamp(this.rpmForSpeed(this.speed), this.engine.idleRpm, this.engine.maxRpm),
         step, this.transmission.shiftRpmRate ?? 16)
     }
+    if (this.engine.electric) this.rpm = engineOn ? Math.min(wheelRpm, this.engine.maxRpm) : 0
     this.limiter = this.rpm >= this.engine.redline - 40
 
     // --- Forces ------------------------------------------------------------
@@ -627,7 +632,9 @@ export class VehiclePhysics {
     engineTorque *= aspirationFactorAtRpm(this.aspiration, this.rpm, this.engine.redline) /
       aspirationFactorAtRpm(this.baseAspiration, this.rpm, this.engine.redline)
     if (this.gear === -1) engineTorque *= 0.55
-    if (this.transmission.type === 'manual' && this.gear > 0 && this.clutch < 0.5) {
+    if (this.engine.electric) {
+      engineTorque *= clamp((this.engine.redline - wheelRpm) / 600, 0, 1)
+    } else if (this.transmission.type === 'manual' && this.gear > 0 && this.clutch < 0.5) {
       // A hard on/off cut makes the Civic's short first gear repeatedly jump
       // between full acceleration and zero acceleration near 7,000 rpm.
       // Feather torque over the final 500 rpm instead; the driver still has
@@ -750,9 +757,17 @@ export class VehiclePhysics {
     this.fuelRate = engineOn && !overrun
       ? idleFlow + (fullFlow - idleFlow) * fuelLoad * (0.35 + 0.65 * revFactor)
       : 0
-    const liters = this.fuelRate * step / 3600
-    this.fuel = Math.max(0, this.fuel - liters)
-    this.fuelUsed += liters
+    if (this.engine.electric) {
+      // Reuse the energy gauge in kWh. Measure delivered wheel power after
+      // traction control; recover only part of actual service braking power.
+      const power = Math.max(0, driveForce * before) / 1000
+      const regen = this.gear && !this.wheelsLocked
+        ? Math.min(450, brakingForce * this.car.mass * Math.abs(before) * 0.00072) : 0
+      this.fuelRate = engineOn ? power / DRIVETRAIN_EFFICIENCY + 1.5 - regen : 0
+    }
+    const used = clamp(this.fuelRate * step / 3600, this.fuel - this.fuelCapacity, this.fuel)
+    this.fuel -= used
+    this.fuelUsed += used
     const km = this.odometer / 1000
     this.averageConsumption = km > 0.05 ? (this.fuelUsed / km) * 100 : 0
     this.fuelStarved = this.fuel <= 0.0001

@@ -15,6 +15,20 @@ npm run dev
 
 Use `npm run lint`, `npm test` and `npm run build` to validate changes.
 
+## Volt R and traffic
+
+Choose **Volt R** in the fleet and press **I** once to power up. This fictional
+2 MW electric hypercar uses one fixed reduction gear, regenerative braking and
+an oversized 2,200 kWh arcade battery for long drives. **U** recharges it.
+
+In highway **Drive assist**, move **Traffic** between Empty, Light, Normal,
+Busy and Heavy. Changing density repopulates both carriageways. The setting
+survives repairs, teleports and restarts within the drive. For a speed run,
+select **Empty**, then **Extreme**. The Volt R raises the default cruise target
+to 600 km/h; adjust the slider to set a lower target. Bends and traffic reduce
+the actual speed. Run `node scripts/volt-endurance.mjs 0` to simulate both
+PLUS routes at 120 Hz without rendering. Use 1–4 for increasing traffic.
+
 ## Malaysia PLUS highway routes
 
 - Choose **PLUS Northbound** (Johor Bahru → Bukit Kayu Hitam) or **PLUS

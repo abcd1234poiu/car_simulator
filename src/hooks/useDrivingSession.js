@@ -133,8 +133,12 @@ export function useDrivingSession({
     heldBy.current = source
     const previous = physics.ignitionStage
     const stage = physics.pressIgnition()
-    if (stage === 'powered') {
-      if (previous === 'powered') notify('Refuel before starting', 'warn')
+    if (stage === 'running' && engine.electric) {
+      audio?.start(engine, aspiration)
+      setIgnitionSweep(value => value + 1)
+      notify('Electric drive ready', 'info')
+    } else if (stage === 'powered') {
+      if (previous === 'powered') notify(engine.electric ? 'Charge before starting' : 'Refuel before starting', 'warn')
       else {
         audio?.powerOn()
         setIgnitionSweep((value) => value + 1)
@@ -175,7 +179,8 @@ export function useDrivingSession({
     const fuel = physics.refuel()
     setTelemetry(physics.snapshot())
     notify(
-      fuel > before + 0.01 ? `Refuelled to ${fuel.toFixed(1)} L` : 'Fuel tank is already full',
+      physics.car.electric ? `Battery charged to ${fuel.toFixed(0)} kWh` :
+        fuel > before + 0.01 ? `Refuelled to ${fuel.toFixed(1)} L` : 'Fuel tank is already full',
       fuel > before + 0.01 ? 'info' : 'warn',
     )
   }, [physics, notify])
@@ -329,7 +334,7 @@ export function useDrivingSession({
       if (shiftEvent) setShiftPulse((value) => value + 1)
       if (snapshot.fuelStarved && !fuelStarvedRef.current) {
         fuelStarvedRef.current = true
-        notify('Out of fuel — press U to refuel', 'warn')
+        notify(engine.electric ? 'Battery empty · U to charge' : 'Out of fuel — press U to refuel', 'warn')
       } else if (!snapshot.fuelStarved) {
         fuelStarvedRef.current = false
       }

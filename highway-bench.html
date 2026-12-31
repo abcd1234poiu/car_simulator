@@ -1,0 +1,36 @@
+<!doctype html><style>body{margin:0;background:#122;color:white}div{width:960px;height:540px}canvas{width:100%;height:100%}</style>
+<pre id="result">Starting 960 × 540 highway benchmark</pre><div><canvas></canvas></div>
+<script type="module">
+import { HighwayScene } from './src/engine/highwayScene.js'
+import { HIGHWAY_WORLDS } from './src/maps/highwayWorld.js'
+import { FreeRoamVehiclePhysics } from './src/engine/freeRoamPhysics.js'
+import { CARS, ENGINES, TRANSMISSIONS } from './src/constants/config.js'
+const result=document.querySelector('pre')
+try {
+const world=HIGHWAY_WORLDS.north, car=CARS[0]
+const sim=new FreeRoamVehiclePhysics({car,engine:ENGINES['inline-4'],transmission:TRANSMISSIONS.automatic,world})
+const view=new HighwayScene(document.querySelector('canvas'),car,world)
+for(const mode of ['clear','rain']){
+view.setNight(mode==='rain')
+view.setWeather(mode)
+const start=world.pointAtDistance(2660)
+sim.teleport(start.x,start.z,start.heading)
+sim.selectRange('D')
+sim.speed=32
+sim.pilot.engage('auto',sim)
+sim.pilot.setKmh=125
+let prev=performance.now()
+const samples=[]
+for(let i=0;i<150;i++){
+await new Promise(requestAnimationFrame)
+const now=performance.now()
+if(i>=30)samples.push(now-prev)
+prev=now
+view.update(1/60,sim.update(1/60,{}))
+}
+samples.sort((a,b)=>a-b)
+result.textContent+='\n'+mode+': '+(120000/samples.reduce((a,b)=>a+b)).toFixed(1)+' fps, p95 '+samples[113].toFixed(1)+' ms, '+view.renderer.info.render.calls+' calls, '+view.canvas.width+'x'+view.canvas.height
+}
+result.textContent+='\nDone'
+} catch(e){result.textContent+=e.stack}
+</script>

@@ -1,9 +1,10 @@
+import { panorama, surface, surfaceMap } from './outdoorMaterials.js'
 import { TyreEffects } from './tyreEffects.js'
 import { rigRoadContact, placeCar } from './roadContact.js'
 import { drawSceneFrame } from './sceneFrame.js'
 /** Three.js scene for the expanded two-city driving world. */
 import * as THREE from 'three'
-import { createCarModel, createSunTexture } from './carModel.js'
+import { createCarModel } from './carModel.js'
 import { disposeCarVisual, loadGlbCarModel } from './glbCar.js'
 import {
   BRIDGE, BUILDINGS, ROAD_SEGMENTS, ROAD_SHOULDER_WIDTH, SPAWN, WATERWAY, WORLD_BOUNDS,
@@ -130,9 +131,10 @@ function buildRoadMeshes(scene) {
     addDisc(point.freeway ? freeways : asphalt, point.x, point.z, point.radius, point.y + 0.14)
   }
 
-  scene.add(meshFromTriangles(shoulder, 0x6e695e))
-  scene.add(meshFromTriangles(asphalt, 0x262a30))
-  scene.add(meshFromTriangles(freeways, 0x1c252d, 0.002))
+  const pavement = surfaceMap()
+  scene.add(surface(meshFromTriangles(shoulder, 0x817969), pavement, 9))
+  scene.add(surface(meshFromTriangles(asphalt, 0x49494b), pavement, 7))
+  scene.add(surface(meshFromTriangles(freeways, 0x404347, 0.002), pavement, 7))
   scene.add(meshFromTriangles(markings, 0xc6c4ab, 0.004))
   scene.add(meshFromTriangles(edgeLines, 0xb4b2a3, 0.005))
   scene.add(meshFromTriangles(medianLines, 0xd7b965, 0.006))
@@ -170,9 +172,9 @@ function buildTerrain(scene) {
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3))
   geometry.setIndex(indices)
   geometry.computeVertexNormals()
-  scene.add(new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({
+  scene.add(surface(new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({
     vertexColors: true, roughness: 1, side: THREE.DoubleSide,
-  })))
+  })), surfaceMap(true), 48))
 }
 
 function buildBuildings(scene) {
@@ -285,24 +287,18 @@ export class RoadScene {
     this.renderer.toneMappingExposure = 1.25
 
     this.scene = new THREE.Scene()
-    this.scene.background = new THREE.Color(0x91a5b8)
-    this.scene.fog = new THREE.Fog(0x91a5b8, 900, 4400)
+    this.scene.background = panorama(false)
+    this.scene.environment = this.scene.background
+    this.scene.environmentIntensity = 0.72
+    this.scene.fog = new THREE.Fog(0xd6dfd7, 420, 3900)
     this.camera = new THREE.PerspectiveCamera(54, 1, 0.25, 8500)
     this.camera.position.set(SPAWN.x, 6 + surfaceHeightAt(SPAWN.x, SPAWN.z), SPAWN.z + 12)
     this.lookTarget = new THREE.Vector3(SPAWN.x, 1, SPAWN.z - 10)
 
-    this.scene.add(new THREE.HemisphereLight(0xdde8ff, 0x344035, 2.1))
+    this.scene.add(new THREE.HemisphereLight(0xdde8ff, 0x344035, 1.55))
     const sunLight = new THREE.DirectionalLight(0xffd5a9, 2.5)
     sunLight.position.set(-300, 700, -900)
     this.scene.add(sunLight)
-    const sun = new THREE.Sprite(new THREE.SpriteMaterial({
-      map: createSunTexture(), transparent: true, depthWrite: false,
-      blending: THREE.AdditiveBlending, fog: false,
-    }))
-    sun.position.set(-1400, 650, -3500)
-    sun.scale.set(900, 900, 1)
-    this.scene.add(sun)
-
     buildTerrain(this.scene)
 
     const seaMaterial = new THREE.MeshStandardMaterial({ color: 0x22526a, roughness: 0.6, metalness: 0.06 })
@@ -610,6 +606,7 @@ export class RoadScene {
       flash.object.material.dispose()
     }
     this.exhaustFlashes = []
+    this.scene.background.dispose()
     this.renderer.dispose()
   }
 }

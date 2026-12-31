@@ -22,5 +22,19 @@ export function interpolateTelemetry(previous, current, alpha) {
       Math.cos(current.heading - previous.heading))
     visual.heading = previous.heading + turn * t
   }
+  if (previous.traffic && current.traffic) {
+    const byId = new Map(previous.traffic.map(car => [car.seed, car]))
+    visual.traffic = current.traffic.map(car => {
+      const before = byId.get(car.seed)
+      // Recycled cars jump from one end of the traffic window to the other.
+      if (!before || Math.abs(car.along - before.along) > 5) return car
+      return {
+        ...car,
+        along: linear(before.along, car.along, t),
+        offset: linear(before.offset, car.offset, t),
+        yaw: linear(before.yaw ?? 0, car.yaw ?? 0, t),
+      }
+    })
+  }
   return visual
 }

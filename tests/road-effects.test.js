@@ -30,7 +30,7 @@ test('PLUS traffic moves in both routes and remains bounded after a long telepor
     }
     assert.ok(position(0).distanceTo(position(0.1)) > 1)
     const middle = world.data.length / 2
-    traffic.update(new HighwayPilot(world, middle).cars, world.pointAtDistance(middle))
+    traffic.update(new HighwayPilot(world, middle).cars, world.pointAtDistance(middle), middle, 0.1, true, true)
     for (const mesh of traffic.group.children) {
       assert.ok(mesh.count > 0 && mesh.count <= mesh.instanceMatrix.count)
       for (let i = 0; i < mesh.count; i++) {

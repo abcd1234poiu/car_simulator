@@ -32,6 +32,7 @@ export function Dashboard({
   const drifting = !ignitionOff && (telemetry.speedKmh ?? 0) > 25 &&
     Math.abs(telemetry.slipAngle ?? 0) > 0.14
   const fuel = telemetry.fuel ?? 0
+  const unit = car.electric ? 'kWh' : 'L'
   const fuelCapacity = telemetry.fuelCapacity ?? 0
   const fuelFraction = fuelCapacity > 0 ? fuel / fuelCapacity : 0
   const fuelPercent = Math.round(fuelFraction * 100)
@@ -48,7 +49,7 @@ export function Dashboard({
         <div className="dash-car-meta">{car.className}</div>
         <div className="dash-chips">
           <span className="chip chip-engine">{engine.badge}</span>
-          {aspiration && <span className="chip chip-aspiration">{aspiration.badge}</span>}
+          {aspiration && !car.electric && <span className="chip chip-aspiration">{aspiration.badge}</span>}
           <span className="chip">{car.drivetrain}</span>
           {tyre && <span className="chip chip-tyre">{tyre.shortName} · {Math.round((1 - (telemetry.tyreWear ?? 0)) * 100)}%</span>}
           {telemetry.suspension && <span className="chip">SPR {Math.round(telemetry.suspension.spring * 100)} · DMP {Math.round(telemetry.suspension.damper * 100)}</span>}
@@ -107,26 +108,26 @@ export function Dashboard({
 
           <div
             className={`fuel-meter ${fuelLow ? 'is-low' : ''} ${fuelEmpty ? 'is-empty' : ''}`}
-            title={`${fuel.toFixed(1)} L / ${fuelCapacity} L${
+            title={`${fuel.toFixed(1)} ${unit} / ${fuelCapacity} ${unit}${
               telemetry.fuelRangeKm ? ` · about ${Math.round(telemetry.fuelRangeKm)} km range` : ''
             }`}
           >
             <div className="fuel-line">
-              <span className="fuel-label">FUEL</span>
+              <span className="fuel-label">{car.electric ? 'BATT' : 'FUEL'}</span>
               <span className="fuel-track"><span style={{ width: `${fuelPercent}%` }} /></span>
-              <span className="fuel-value">{fuel.toFixed(1)} L</span>
+              <span className="fuel-value">{car.electric ? Math.round(fuel) : fuel.toFixed(1)} {unit}</span>
               <button
                 type="button"
                 className="fuel-refuel"
                 onClick={onRefuel}
-                title="Refuel (U)"
+                title={car.electric ? 'Charge (U)' : 'Refuel (U)'}
               >
-                REFUEL
+                {car.electric ? 'CHARGE' : 'REFUEL'}
               </button>
             </div>
             <div className="fuel-sub">
               <span>{fuelEmpty ? 'EMPTY' : `${fuelPercent}%`}</span>
-              <span>{consumption > 0.1 ? `AVG ${consumption.toFixed(1)} L/100km` : 'AVG —'}</span>
+              <span>{consumption > 0.1 ? `AVG ${consumption.toFixed(1)} ${unit}/100km` : 'AVG —'}</span>
             </div>
           </div>
 
@@ -148,7 +149,7 @@ export function Dashboard({
           value={telemetry.rpm ?? engine.idleRpm}
           max={engine.maxRpm}
           redline={engine.redline}
-          majorStep={1000}
+          majorStep={car.electric ? 4000 : 1000}
           label="RPM"
           unit="rpm"
           displayValue={String(Math.round((telemetry.rpm ?? engine.idleRpm) / 10) * 10)}

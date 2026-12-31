@@ -10,11 +10,11 @@ import {
 } from '../src/constants/config.js'
 import { performanceSummary } from '../src/engine/specs.js'
 
-test('every car exposes every transmission model', () => {
-  const all = Object.keys(TRANSMISSIONS)
+test('combustion cars expose all gearboxes and the EV uses its fixed reduction', () => {
+  const all = Object.keys(TRANSMISSIONS).filter(id => id !== 'direct')
   assert.deepEqual([...ALL_TRANSMISSIONS], all)
   for (const car of CARS) {
-    assert.deepEqual([...car.transmissions], all, car.id)
+    assert.deepEqual([...car.transmissions], car.electric ? ['direct'] : all, car.id)
     assert.ok(car.transmissions.includes(car.defaultTransmission), car.id)
     assert.ok(car.fuelCapacity > 0, `${car.id} has a fuel tank`)
   }
@@ -24,8 +24,8 @@ test('every car can be configured with every engine, aspiration and gearbox', ()
   for (const car of CARS) {
     for (const engineId of car.engines) {
       const engine = ENGINES[engineId]
-      for (const aspirationId of Object.keys(ASPIRATIONS)) {
-        for (const transmissionId of ALL_TRANSMISSIONS) {
+      for (const aspirationId of car.electric ? ['na'] : Object.keys(ASPIRATIONS)) {
+        for (const transmissionId of car.transmissions) {
           const result = performanceSummary(
             car,
             engine,

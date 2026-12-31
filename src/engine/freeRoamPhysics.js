@@ -39,7 +39,7 @@ export class FreeRoamVehiclePhysics extends VehiclePhysics {
   reset() {
     super.reset()
     const { SPAWN, surfaceHeightAt } = this.world ?? cityWorld
-    this.pilot = this.world?.pointAtDistance ? new HighwayPilot(this.world) : null
+    this.pilot = this.world?.pointAtDistance ? new HighwayPilot(this.world, 0, this.pilot?.density) : null
     this.crashes = 0
     this.damage = 0
     this.crashCooldown = 0
@@ -57,6 +57,8 @@ export class FreeRoamVehiclePhysics extends VehiclePhysics {
     this.suspensionTravel = 0
     this.chassisY = this.y
     this.verticalVelocity = 0
+    this.pitchRate = 0
+    this.rollRate = 0
     this.bodyPitch = 0
     this.bodyRoll = 0
   }
@@ -87,7 +89,7 @@ export class FreeRoamVehiclePhysics extends VehiclePhysics {
     this.sprint = new Sprint()
     if (this.pilot) {
       const { setKmh, headway, attackGap, extremeGap } = this.pilot
-      this.pilot = new HighwayPilot(this.world, this.world.nearestRoad(x, z)?.along ?? 0)
+      this.pilot = new HighwayPilot(this.world, this.world.nearestRoad(x, z)?.along ?? 0, this.pilot.density)
       Object.assign(this.pilot, { setKmh, headway, attackGap, extremeGap })
     }
     const { surfaceHeightAt, isOnRoad } = this.world ?? cityWorld
@@ -107,6 +109,8 @@ export class FreeRoamVehiclePhysics extends VehiclePhysics {
     this.chassisY = this.y
     this.verticalVelocity = 0
     this.suspensionTravel = 0
+    this.pitchRate = 0
+    this.rollRate = 0
     this.bodyPitch = 0
     this.bodyRoll = 0
     this.filteredSteer = 0
@@ -155,8 +159,9 @@ export class FreeRoamVehiclePhysics extends VehiclePhysics {
     // highway. A progressive rack leaves low-speed turns available but makes
     // small corrections predictable at 80-120 km/h.
     const maxSteer = 0.68 / (1 + (speedAbs / 13) ** 1.25)
+    const vectoring = this.engine.electric && this.pilot?.extreme
     this.filteredSteer = approach(this.filteredSteer, this.steer, step,
-      Math.abs(this.steer) < Math.abs(this.filteredSteer) ? 18 : 12)
+      vectoring ? 32 : Math.abs(this.steer) < Math.abs(this.filteredSteer) ? 18 : 12)
     // The shared input controller reports left as positive; the bicycle model
     // below uses right as positive, so invert here.
     const steerAngle = -this.filteredSteer * maxSteer * (this.wheelsLocked ? 0.12 : 1)
@@ -202,7 +207,7 @@ export class FreeRoamVehiclePhysics extends VehiclePhysics {
     }
 
     this.yawRate = approach(this.yawRate, yawTarget, step,
-      handbrake ? 5.5 : 4.5 + this.suspension.damper * 5)
+      handbrake ? 5.5 : vectoring ? 18 : 4.5 + this.suspension.damper * 5)
     this.heading += this.yawRate * step
 
     const requiredLateral = this.yawRate * this.speed
@@ -264,29 +269,32 @@ export class FreeRoamVehiclePhysics extends VehiclePhysics {
     const travelled = Math.hypot(nextX - this.x, nextZ - this.z)
     this.x = clamp(nextX, WORLD_BOUNDS.minX, WORLD_BOUNDS.maxX)
     this.z = clamp(nextZ, WORLD_BOUNDS.minZ, WORLD_BOUNDS.maxZ)
+    const previousY = this.y
     this.y = surfaceHeightAt(this.x, this.z)
     this.slope = surfaceSlopeAlong(this.x, this.z, this.heading)
-    // A spring/damper absorber follows the road while filtering bumps. Spring
-    // stiffness changes travel; damping changes how quickly it settles.
-    const roughness = Math.sin(this.odometer * (this.offRoad ? 2.4 : 0.8)) *
-      (this.offRoad ? 0.055 : 0.008)
-    const targetY = this.y + roughness
-    const springForce = (targetY - this.chassisY) * (17 + this.suspension.spring * 28)
-    const dampingForce = this.verticalVelocity * (4 + this.suspension.damper * 10)
-    this.verticalVelocity += (springForce - dampingForce) * step
-    this.chassisY = clamp(this.chassisY + this.verticalVelocity * step,
-      this.y - 0.08, this.y + 0.3)
-    this.suspensionTravel = this.chassisY - this.y
-    const acceleration = (this.speed - previousSpeed) / Math.max(step, 0.001)
-    this.bodyPitch = approach(this.bodyPitch,
-      clamp(acceleration * 0.009 / (0.7 + this.suspension.spring), -0.075, 0.075),
-      step, 3 + this.suspension.damper * 5)
-    // A car's sprung body leans only a few degrees. The previous coefficient
-    // and 0.11 rad limit made quick left/right corrections look like a bike.
-    const lateralAcceleration = this.yawRate * this.speed
-    this.bodyRoll = approach(this.bodyRoll,
-      clamp(lateralAcceleration * 0.0024 / (0.7 + this.suspension.spring), -0.043, 0.043),
-      step, 2.2 + this.suspension.damper * 2.4)
+    // Damping acts on relative motion. A steady climb should not compress
+    // the springs continuously. Sample separate front and rear road inputs.
+    const { spring, damper } = this.suspension
+    const omega = (7.5 + spring * 5) * Math.sqrt(1400 / this.car.mass)
+    const damping = 2 * omega * (0.34 + damper * 0.58)
+    const phase = this.offRoad ? 2.4 : 0.8
+    const amplitude = this.offRoad ? 0.055 : 0.008
+    const front = Math.sin(this.odometer * phase) * amplitude
+    const rear = Math.sin((this.odometer - (this.car.wheelbase ?? 2.65)) * phase) * amplitude
+    const roadRate = clamp((this.y - previousY) / step, -8, 8)
+    const displacement = (front + rear) / 2 - this.suspensionTravel
+    this.verticalVelocity += (omega ** 2 * displacement - damping * (this.verticalVelocity - roadRate)) * step
+    const travel = this.chassisY + this.verticalVelocity * step - this.y
+    this.suspensionTravel = clamp(travel, -0.08, 0.12)
+    if (travel !== this.suspensionTravel) this.verticalVelocity = roadRate
+    this.chassisY = this.y + this.suspensionTravel
+    const acceleration = (this.speed - previousSpeed) / step
+    const pitch = clamp(acceleration * 0.009 / (0.7 + spring) + (front - rear) / 2.65, -0.075, 0.075)
+    const roll = clamp(this.yawRate * this.speed * 0.0024 / (0.7 + spring), -0.043, 0.043)
+    this.pitchRate += (omega ** 2 * (pitch - this.bodyPitch) - damping * this.pitchRate) * step
+    this.rollRate += (omega ** 2 * (roll - this.bodyRoll) - damping * this.rollRate) * step
+    this.bodyPitch = clamp(this.bodyPitch + this.pitchRate * step, -0.075, 0.075)
+    this.bodyRoll = clamp(this.bodyRoll + this.rollRate * step, -0.043, 0.043)
     this.distance += travelled
     this.odometer += Math.abs(this.speed) * step
     this.elapsed += step
@@ -299,9 +307,12 @@ export class FreeRoamVehiclePhysics extends VehiclePhysics {
     const snapshot = super.snapshot()
     return {
       ...snapshot,
-      traffic: this.pilot?.cars,
+      // The pilot mutates and sorts cars in place on every physics step.
+      traffic: this.pilot?.cars.map(({ seed, along, offset, yaw = 0 }) =>
+        ({ seed, along, offset, yaw })),
       assist: this.pilot?.mode ?? 'off',
       cruiseKmh: this.pilot?.setKmh,
+      trafficDensity: this.pilot?.density,
       aggressive: this.pilot?.aggressive,
       extreme: this.pilot?.extreme,
       laneBlocked: this.pilot?.blocked,

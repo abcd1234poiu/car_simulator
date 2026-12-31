@@ -9,10 +9,9 @@ import {
 } from 'lucide-react'
 import {
   ASPIRATIONS,
-  ALL_TRANSMISSIONS,
+  TRANSMISSIONS,
   CARS,
   ENGINES,
-  TRANSMISSIONS,
   TYRES,
   TYRE_ORDER,
   DEFAULT_TYRE,
@@ -45,7 +44,7 @@ export function SelectView({ audio, muted, onToggleMute, onStart, initialSelecti
       : defaultAspirationForEngine(getEngine(initialEngineId)).id),
   )
   const [transmissionId, setTransmissionId] = useState(
-    ALL_TRANSMISSIONS.includes(initial.transmissionId)
+    initialCar.transmissions.includes(initial.transmissionId)
       ? initial.transmissionId
       : initialCar.defaultTransmission,
   )
@@ -245,7 +244,7 @@ export function SelectView({ audio, muted, onToggleMute, onStart, initialSelecti
                       <span>{candidate.mass.toLocaleString('en-US')} kg</span>
                       <span>{candidate.drivetrain}</span>
                       <span>{candidate.seats} seats</span>
-                      <span>{candidate.fuelCapacity} L tank</span>
+                      <span>{candidate.fuelCapacity} {candidate.electric ? 'kWh' : 'L tank'}</span>
                     </div>
                   </button>
                 )
@@ -267,7 +266,7 @@ export function SelectView({ audio, muted, onToggleMute, onStart, initialSelecti
             <CarPreview3D key={car.id} car={car} />
             <div className="summary-name">{car.name}</div>
             <div className="summary-line">
-              {aspiration.shortName} {engine.name} · {transmission.shortName} · {tyre.shortName} · {car.drivetrain}
+              {!car.electric && aspiration.shortName} {engine.name} · {transmission.shortName} · {tyre.shortName} · {car.drivetrain}
             </div>
             {car.modelCredit && <div className="summary-credit">{car.modelCredit}</div>}
           </div>
@@ -300,7 +299,7 @@ export function SelectView({ audio, muted, onToggleMute, onStart, initialSelecti
                         {option.redline.toLocaleString('en-US')} rpm
                       </small>
                       <small className="engine-fuel">
-                        est. {estimatedFuelConsumption(option).toFixed(1)} L/100 km
+                        {option.electric ? 'Regenerative braking' : `est. ${estimatedFuelConsumption(option).toFixed(1)} L/100 km`}
                       </small>
                     </span>
                     <span className="radio" />
@@ -317,12 +316,12 @@ export function SelectView({ audio, muted, onToggleMute, onStart, initialSelecti
               onClick={togglePreview}
             >
               <Music2 size={16} />
-              {previewing ? 'Stop engine preview' : 'Rev engine preview'}
+              {previewing ? 'Stop preview' : car.electric ? 'Preview electric motor' : 'Rev engine preview'}
               {previewing && <span className="preview-bars" aria-hidden="true"><i /><i /><i /></span>}
             </button>
           </section>
 
-          <section className="config-section">
+          {!car.electric && <section className="config-section">
             <div className="config-head">
               <span className="step">03</span>
               <h3>Aspiration</h3>
@@ -353,18 +352,18 @@ export function SelectView({ audio, muted, onToggleMute, onStart, initialSelecti
                 ? ` Factory tune for this engine is ${factoryAspiration.shortName}.`
                 : ' Factory tune for this engine.'}
             </p>
-          </section>
+          </section>}
 
           <section className="config-section">
             <div className="config-head">
               <span className="step">04</span>
               <h3>Transmission</h3>
-              <span className="config-hint">{ALL_TRANSMISSIONS.length} available</span>
+              <span className="config-hint">{car.transmissions.length} available</span>
             </div>
 
             <div className="transmission-toggle">
-              {ALL_TRANSMISSIONS.map((id) => {
-                const option = TRANSMISSIONS[id]
+              {car.transmissions.map((id) => {
+                const option = getTransmission(id)
                 const active = option.id === transmission.id
                 return (
                   <button
@@ -375,7 +374,7 @@ export function SelectView({ audio, muted, onToggleMute, onStart, initialSelecti
                     aria-pressed={active}
                   >
                     <strong>{option.shortName}</strong>
-                    <small>{option.gearRatios.length} gears</small>
+                    <small>{car.electric ? '1 fixed ratio' : `${option.gearRatios.length} gears`}</small>
                   </button>
                 )
               })}
@@ -447,7 +446,7 @@ export function SelectView({ audio, muted, onToggleMute, onStart, initialSelecti
           </section>
 
           <div className="start-panel">
-            <div className="sound-choice" role="group" aria-label="Engine sound pack">
+            {!car.electric && <div className="sound-choice" role="group" aria-label="Engine sound pack">
               <span>ENGINE SOUND</span>
               {[
                 ['recorded', 'Recorded CC0', 'New multi-layer car recordings'],
@@ -458,11 +457,13 @@ export function SelectView({ audio, muted, onToggleMute, onStart, initialSelecti
                 aria-pressed={soundBank === id}>
                 <strong>{title}</strong><small>{subtitle}</small>
               </button>)}
-            </div>
+            </div>}
             <div className="route-choice" role="group" aria-label="Choose map">
               {[
                 ['north', 'PLUS Northbound', 'Johor Bahru → Bukit Kayu Hitam'],
                 ['south', 'PLUS Southbound', 'Bukit Kayu Hitam → Johor Bahru'],
+                ['karak', 'E8 · KL–Karak · Online', 'Gombak → Karak'],
+                ['lpt', 'E8 · LPT1 · Online', 'Karak → Kuantan'],
                 ['city', 'Original City Shift', 'Free roam + taxi dispatch'],
               ].map(([id, title, subtitle]) => <button key={id} type="button"
                 className={routeDirection === id ? 'is-active' : ''}
@@ -472,9 +473,10 @@ export function SelectView({ audio, muted, onToggleMute, onStart, initialSelecti
             </div>
             <div className="session-brief">
               <span className="session-brief-badge">{routeDirection === 'city' ? 'CITY SHIFT' : 'LONG DRIVE'}</span>
-              <strong>{routeDirection === 'city' ? 'Free roam + taxi dispatch' : 'North–South Expressway'}</strong>
+              <strong>{routeDirection === 'city' ? 'Free roam + taxi dispatch' : routeDirection === 'karak' ? 'KL–Karak' : routeDirection === 'lpt' ? 'East Coast Expressway' : 'North–South Expressway'}</strong>
               <small>
                 {routeDirection === 'city' ? 'Drive the original two-city world and accept fares anywhere.'
+                  : ['karak', 'lpt'].includes(routeDirection) ? 'Approximate driving corridor via OSRM · © OpenStreetMap contributors · AWS terrain'
                   : 'Real route geometry, towns and elevation. Jump to a town on the map, then enjoy the drive.'}
               </small>
             </div>

@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { RAIL } from '../maps/highwayDimensions.js'
 
 export function glowMap() {
   const canvas = document.createElement('canvas')
@@ -29,8 +30,8 @@ export function addLamps(group, segments, start, end, origin, map, night) {
     const angle = Math.atan2(dx, -dz)
     const nx = Math.cos(angle), nz = Math.sin(angle)
     for (const t of [0.25, 0.75]) {
-      const x = a.x - origin.x + dx * t + nx * 15.8
-      const z = a.z - origin.z + dz * t + nz * 15.8
+      const x = a.x - origin.x + dx * t + nx * (RAIL + 0.6)
+      const z = a.z - origin.z + dz * t + nz * (RAIL + 0.6)
       const y = a.y + (b.y - a.y) * t
       const id = fixtures.length
       poles.setMatrixAt(id, matrix.makeTranslation(x, y + 5, z))
@@ -41,7 +42,7 @@ export function addLamps(group, segments, start, end, origin, map, night) {
         bulbs.setMatrixAt(id * 2 + Number(side > 0), matrix.setPosition(bx, y + 9.9, bz))
         glow.push(bx, y + 9.85, bz)
       }
-      fixtures.push(new THREE.Vector3(x - nx * 8, y + 9, z - nz * 8))
+      fixtures.push(new THREE.Vector3(x - nx * 4, y + 9, z - nz * 4))
     }
   }
   group.add(poles, arms, bulbs)

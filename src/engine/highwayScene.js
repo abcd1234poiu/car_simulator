@@ -1,3 +1,8 @@
+import { roadJoin } from './roadJoin.js'
+import { LANE, EDGE, PAVEMENT, RAIL, OPPOSITE } from '../maps/highwayDimensions.js'
+import { addBuildings, buildingsNear, ridge } from './roadside.js'
+import { addExitSigns, rainField } from './highwayDetails.js'
+import { panorama, surface, surfaceMap } from './outdoorMaterials.js'
 import { createTraffic } from './highwayTraffic.js'
 import { TyreEffects } from './tyreEffects.js'
 import { rigRoadContact, placeCar } from './roadContact.js'
@@ -10,34 +15,14 @@ import { disposeCarVisual, loadGlbCarModel } from './glbCar.js'
 const clamp = (n, a, b) => Math.max(a, Math.min(b, n))
 const damp = (a, b, dt, rate) => a + (b - a) * (1 - Math.exp(-rate * dt))
 
-// A single panorama lights the paint and glass as well as the backdrop.
-function panorama(night) {
-  const canvas = document.createElement('canvas')
-  canvas.width = 1024
-  canvas.height = 512
-  const ctx = canvas.getContext('2d')
-  const sky = ctx.createLinearGradient(0, 0, 0, 512)
-  for (const [stop, color] of night ? [
-    [0, '#030617'], [0.39, '#101a34'], [0.5, '#394566'], [0.51, '#090f1a'], [1, '#050712'],
-  ] : [[0, '#235989'], [0.37, '#68aeda'], [0.47, '#c3dce1'],
-    [0.5, '#ffe6bf'], [0.51, '#576949'], [0.6, '#363a40'], [1, '#17191e']]) {
-    sky.addColorStop(stop, color)
-  }
-  ctx.fillStyle = sky
-  ctx.fillRect(0, 0, 1024, 512)
-  const glow = ctx.createRadialGradient(320, 226, 4, 320, 226, 145)
-  glow.addColorStop(0, '#fffde5')
-  glow.addColorStop(0.08, '#ffedbeaa')
-  glow.addColorStop(1, '#ffd89e00')
-  ctx.fillStyle = glow
-  if (!night) ctx.fillRect(0, 0, 1024, 256)
-  const map = new THREE.CanvasTexture(canvas)
-  map.mapping = THREE.EquirectangularReflectionMapping
-  map.colorSpace = THREE.SRGBColorSpace
-  return map
-}
-
 function quad(out, a, b, width, yOffset = 0) {
+  if (a.join && b.join) {
+    const corner = (p, w) => [p.x + p.join.x * w, p.y + yOffset, p.z + p.join.z * w]
+    const left = corner(a, -width)
+    const right = corner(b, width)
+    out.push(...corner(a, width), ...left, ...right, ...right, ...left, ...corner(b, -width))
+    return
+  }
   const length = Math.hypot(b.x - a.x, b.z - a.z) || 1
   const nx = -(b.z - a.z) / length * width
   const nz = (b.x - a.x) / length * width
@@ -82,6 +67,23 @@ function palmCrownGeometry() {
   return geometry
 }
 
+function canopyGeometry() {
+  const geometry = new THREE.IcosahedronGeometry(1, 3)
+  const points = geometry.attributes.position
+  const colors = []
+  for (let i = 0; i < points.count; i++) {
+    const x = points.getX(i), y = points.getY(i), z = points.getZ(i)
+    const ripple = Math.cos(x * 14 + z * 9) * Math.sin(y * 17 + z * 3)
+    const radius = 1 + ripple * 0.19
+    points.setXYZ(i, x * radius, y * radius, z * radius)
+    const light = 0.76 + y * 0.32 + ripple * 0.24
+    colors.push(light, light, light * 0.92)
+  }
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3))
+  geometry.computeVertexNormals()
+  return geometry
+}
+
 function disposeGroup(group) {
   if (!group) return
   group.traverse((object) => {
@@ -112,15 +114,21 @@ export class HighwayScene {
     this.streetLights = Array.from({ length: 5 },
       () => new THREE.PointLight(0xffbb7d, 650, 36, 2))
     this.scene.add(this.ambient, this.sun, ...this.streetLights)
+    this.pavement = surfaceMap()
+    this.verge = surfaceMap(true)
+    this.weather = 'clear'
+    this.rain = rainField()
+    this.scene.add(this.rain)
     this.setNight(true)
     this.camera = new THREE.PerspectiveCamera(48, 1, 0.25, 2300)
     this.lookTarget = new THREE.Vector3()
     this.anchor = { x: world.SPAWN.x, z: world.SPAWN.z }
     this.centerIndex = -Infinity
     this.roadGroup = null
+    this.footprints = []
     this.buildWindow(0)
     this.tyres = new TyreEffects(this.scene, car.drivetrain)
-    this.traffic = createTraffic(this.scene, world)
+    this.traffic = createTraffic(this.scene, world, this.glow)
     const carModel = createCarModel(car, { plate: 'MTR 805' })
     carModel.headlight.intensity = 0
     this.beam = new THREE.SpotLight(0xffefd6, 450, 85, 0.48, 0.78, 1.35)
@@ -149,8 +157,14 @@ export class HighwayScene {
     if (car.modelUrl) loadGlbCarModel(car).then((loaded) => {
       if (!loaded || this.disposed) { disposeCarVisual(loaded?.group); return }
       const old = this.carGroup
-      const bounds = new THREE.Box3().setFromObject(loaded.group)
-      for (const tail of this.tails) tail.position.z = bounds.max.z + 0.04
+      // The contact shadow extends beyond the bumper; use the actual body.
+      for (const tail of this.tails) {
+        tail.position.z = loaded.group.userData.bodyLength / 2 + 0.04
+        if (car.id === 'perodua-myvi') {
+          tail.position.x = Math.sign(tail.position.x) * 0.72
+          tail.position.y = 1.04
+        }
+      }
       this.contact = rigRoadContact(loaded, car)
       loaded.group.position.copy(old.position)
       loaded.group.rotation.copy(old.rotation)
@@ -201,6 +215,35 @@ export class HighwayScene {
     this.update(0, world.SPAWN)
   }
 
+  async loadBuildings(along) {
+    this.buildingRequest?.abort()
+    this.buildingRequest = new AbortController()
+    const { signal } = this.buildingRequest
+    const footprints = await buildingsNear(this.world, along, signal)
+    if (signal.aborted) return 0
+    this.footprints = footprints
+    this.buildWindow(this.centerIndex)
+    return footprints.length
+  }
+
+  setWeather(weather) {
+    this.weather = weather
+    this.applyWeather()
+  }
+
+  applyWeather() {
+    const wet = this.weather === 'rain'
+    const cloud = this.weather !== 'clear'
+    this.rain.visible = wet
+    this.scene.backgroundIntensity = wet ? 0.38 : cloud ? 0.65 : 1
+    this.scene.fog.far = wet ? 310 : this.night ? 480 : cloud ? 800 : 1200
+    this.sun.intensity = (this.night ? 0.36 : 2.5) * (cloud ? 0.35 : 1)
+    if (this.asphalt) {
+      this.asphalt.material.roughness = wet ? 0.28 : 0.93
+      this.asphalt.material.color.set(wet ? 0x303438 : 0x49494b)
+    }
+  }
+
   setNight(night) {
     this.night = night
     const scene = this.scene
@@ -212,7 +255,7 @@ export class HighwayScene {
       night ? 480 : 1200)
     this.ambient.intensity = night ? 0.32 : 1.55
     this.sun.color.set(night ? 0x91afff : 0xffe2b3)
-    this.sun.intensity = night ? 0.36 : 2.5
+    this.applyWeather()
     for (const light of this.streetLights) light.visible = night
     if (this.roadGroup) this.buildWindow(this.centerIndex)
   }
@@ -249,17 +292,24 @@ export class HighwayScene {
       if (i === 0) {
         const back = { x: a.x - segment.dx, y: a.y, z: a.z - segment.dz }
         quad(grass, back, a, 180, -0.1)
-        quad(shoulder, back, a, 15.5, 0.03)
-        quad(asphalt, back, a, 11.2, 0.06)
+        quad(shoulder, back, a, RAIL + 0.3, 0.03)
+        quad(asphalt, back, a, PAVEMENT, 0.06)
       }
-      quad(shoulder, a, b, 15.5, 0.03)
-      quad(asphalt, a, b, 11.2, 0.06)
+      a.join = roadJoin(segments[i - 1], segment)
+      b.join = roadJoin(segment, segments[i + 1])
+      const offset = (p, w) => ({ ...p, x: p.x + p.join.x * w, z: p.z + p.join.z * w })
+      quad(shoulder, a, b, RAIL + 0.3, 0.03)
+      quad(asphalt, a, b, PAVEMENT, 0.06)
+      quad(shoulder, offset(a, OPPOSITE), offset(b, OPPOSITE), RAIL, 0.03)
+      quad(asphalt, offset(a, OPPOSITE), offset(b, OPPOSITE), PAVEMENT, 0.06)
       for (const side of [-1, 1]) {
-        const lineA = { x: a.x + nx * side * 10.3, z: a.z + nz * side * 10.3, y: a.y }
-        const lineB = { x: b.x + nx * side * 10.3, z: b.z + nz * side * 10.3, y: b.y }
+        const farEdge = OPPOSITE + side * EDGE
+        quad(edge, offset(a, farEdge), offset(b, farEdge), 0.09, 0.09)
+        const lineA = offset(a, side * EDGE)
+        const lineB = offset(b, side * EDGE)
         quad(edge, lineA, lineB, 0.09, 0.09)
-        const railA = { x: a.x + nx * side * 15.2, z: a.z + nz * side * 15.2, y: a.y }
-        const railB = { x: b.x + nx * side * 15.2, z: b.z + nz * side * 15.2, y: b.y }
+        const railA = offset(a, side * RAIL)
+        const railB = offset(b, side * RAIL)
         quad(rails, railA, railB, 0.12, 0.82)
         const lowA = [railA.x, a.y + 0.48, railA.z]
         const lowB = [railB.x, b.y + 0.48, railB.z]
@@ -267,18 +317,17 @@ export class HighwayScene {
         const highB = [railB.x, b.y + 0.82, railB.z]
         rails.push(...lowA, ...lowB, ...highA, ...highA, ...lowB, ...highB)
         for (let d = 0; d < len; d += 5) {
-          posts.push(new THREE.Matrix4().makeTranslation(railA.x + segment.dx * d / len,
-            a.y + (b.y - a.y) * d / len + 0.34, railA.z + segment.dz * d / len))
+          posts.push(new THREE.Matrix4().makeTranslation(railA.x + (railB.x - railA.x) * d / len,
+            a.y + (b.y - a.y) * d / len + 0.34, railA.z + (railB.z - railA.z) * d / len))
         }
       }
-      for (const offset of [-3.55, 3.55]) {
+      for (const lane of [-LANE / 2, LANE / 2, OPPOSITE - LANE / 2, OPPOSITE + LANE / 2]) {
+        const from = offset(a, lane), to = offset(b, lane)
         for (let t = 0.025; t < 1; t += 0.125) {
           const t2 = Math.min(1, t + 0.05)
-          const da = { x: a.x + (b.x - a.x) * t + nx * offset,
-            z: a.z + (b.z - a.z) * t + nz * offset, y: a.y + (b.y - a.y) * t }
-          const db = { x: a.x + (b.x - a.x) * t2 + nx * offset,
-            z: a.z + (b.z - a.z) * t2 + nz * offset, y: a.y + (b.y - a.y) * t2 }
-          quad(dash, da, db, 0.1, 0.1)
+          const at = u => ({ x: from.x + (to.x - from.x) * u,
+            z: from.z + (to.z - from.z) * u, y: a.y + (b.y - a.y) * u })
+          quad(dash, at(t), at(t2), 0.075, 0.08)
         }
       }
       for (const side of [-1, 1]) {
@@ -286,38 +335,44 @@ export class HighwayScene {
           y: a.y - 1.5 + 4 * Math.sin((i + side * 3) * 0.23) }
         const outerB = { x: b.x + nx * side * 180, z: b.z + nz * side * 180,
           y: b.y - 1.5 + 4 * Math.sin((i + 1 + side * 3) * 0.23) }
-        const nearA = { x: a.x + nx * side * 15.2, z: a.z + nz * side * 15.2, y: a.y - 0.1 }
-        const nearB = { x: b.x + nx * side * 15.2, z: b.z + nz * side * 15.2, y: b.y - 0.1 }
+        const verge = side < 0 ? -RAIL : OPPOSITE + RAIL
+        const nearA = offset({ ...a, y: a.y - 0.1 }, verge)
+        const nearB = offset({ ...b, y: b.y - 0.1 }, verge)
+        if (side > 0) quad(grass, offset(a, OPPOSITE / 2), offset(b, OPPOSITE / 2), 0.85, 0.02)
         grass.push(nearA.x, nearA.y, nearA.z, outerA.x, outerA.y, outerA.z,
           nearB.x, nearB.y, nearB.z, nearB.x, nearB.y, nearB.z,
           outerA.x, outerA.y, outerA.z, outerB.x, outerB.y, outerB.z)
-        const farA = { x: a.x + nx * side * 650, z: a.z + nz * side * 650,
-          y: a.y + 24 + 18 * Math.sin((i + side * 11) * 0.12) }
-        const farB = { x: b.x + nx * side * 650, z: b.z + nz * side * 650,
-          y: b.y + 24 + 18 * Math.sin((i + 1 + side * 11) * 0.12) }
-        hills.push(outerA.x, outerA.y, outerA.z, farA.x, farA.y, farA.z,
-          outerB.x, outerB.y, outerB.z, outerB.x, outerB.y, outerB.z,
-          farA.x, farA.y, farA.z, farB.x, farB.y, farB.z)
+        ridge(hills, a, b, nx, nz, side, i, this.world.data.ridges)
       }
     }
+    addBuildings(group, this.footprints, origin)
+    addExitSigns(group, this.world, origin, start, end)
     this.fixtures = addLamps(group, segments, start, end, origin, this.glow, this.night)
     this.windowStart = start
     const supports = new THREE.InstancedMesh(new THREE.BoxGeometry(0.14, 0.86, 0.14),
       new THREE.MeshStandardMaterial({ color: 0x747e7f }), posts.length)
     posts.forEach((matrix, i) => supports.setMatrixAt(i, matrix))
     group.add(supports)
-    group.add(mesh(hills, 0x46644b), mesh(grass, 0x56734d), mesh(shoulder, 0x505357),
-      mesh(asphalt, 0x383b40), mesh(edge, 0xffbd57),
+    this.asphalt = surface(mesh(asphalt, 0x49494b), this.pavement, 7, origin)
+    this.applyWeather()
+    group.add(mesh(hills, 0x46644b), surface(mesh(grass, 0x758258), this.verge, 34, origin),
+      surface(mesh(shoulder, 0x62605b), this.pavement, 9, origin),
+      this.asphalt, mesh(edge, 0xffbd57),
       mesh(dash, 0xe9e7d9), mesh(rails, 0xbfc8bd))
 
-    // Instancing keeps roadside vegetation to two draw calls per streamed window.
+    // Layer palm stands, broadleaf canopies and low growth in a few batches.
     const treeStride = 0.125
     const treeCount = Math.max(0, Math.ceil((end - start) / treeStride) * 2)
     const trunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.55, 0.8, 8, 5),
       new THREE.MeshStandardMaterial({ color: 0x70543d, roughness: 1 }), treeCount)
     const crowns = new THREE.InstancedMesh(palmCrownGeometry(),
-      new THREE.MeshStandardMaterial({ color: 0x285c3c, roughness: 1, side: THREE.DoubleSide }), treeCount)
+      new THREE.MeshStandardMaterial({ color: 0x85a687, roughness: 1, side: THREE.DoubleSide }), treeCount)
     const dummy = new THREE.Object3D()
+    const foliage = new THREE.InstancedMesh(canopyGeometry(),
+      new THREE.MeshStandardMaterial({ roughness: 1, vertexColors: true, map: this.verge }), treeCount * 3)
+    const signs = this.world.data.towns.map(town => town.s - 500)
+    let leafCount = 0
+    const leaf = new THREE.Color()
     let count = 0
     for (let i = start; i < end; i += treeStride) {
       const segment = segments[Math.floor(i)]
@@ -326,11 +381,28 @@ export class HighwayScene {
       const nz = segment.dx / len
       for (const side of [-1, 1]) {
         const t = i % 1 + treeStride * 0.5
-        const distance = 22 + 34 * Math.abs(Math.sin(i * 37 + side * 29))
+        const along = (Math.floor(i) + t) * this.world.data.step
+        const clearSign = side < 0 && signs.some(s => s - along < 55 && s - along > -10)
+        const margin = RAIL + (side > 0 ? OPPOSITE : 0)
+        const distance = margin + (clearSign ? 16 : 6) + 24 * Math.abs(Math.sin(i * 37 + side * 29))
         const scale = 0.85 + 0.5 * Math.cos(i * 53 + side)
         const tx = segment.a.x + (segment.b.x - segment.a.x) * t - origin.x + nx * distance * side
         const tz = segment.a.z + (segment.b.z - segment.a.z) * t - origin.z + nz * distance * side
         const ty = segment.a.y + (segment.b.y - segment.a.y) * t
+        for (let layer = 0; layer < 3; layer++) {
+          if (clearSign && layer < 2) continue
+          const variation = 0.5 + 0.5 * Math.sin(i * 79 + layer * 17 + side)
+          const d = margin + [2.7, 11, 29][layer] + variation * (layer * 5 + 2)
+          const r = [1.6, 5, 9][layer] * (0.8 + variation * 0.7)
+          dummy.position.set(tx + nx * (d - distance) * side, ty + r * 0.66 - 0.6,
+            tz + nz * (d - distance) * side)
+          dummy.scale.set(r, r * (1 + variation * 0.6), r * 1.25)
+          dummy.rotation.y = i * 13
+          dummy.updateMatrix()
+          foliage.setMatrixAt(leafCount, dummy.matrix)
+          foliage.setColorAt(leafCount++, leaf.setHSL(0.22 + variation * 0.09,
+            0.39, 0.19 + 0.09 * Math.cos(i * 11 + layer) + (layer === 0 ? 0.08 : 0)))
+        }
         dummy.position.set(tx, ty + 4 * scale - 1, tz)
         dummy.scale.setScalar(scale)
         dummy.rotation.y = i * 31
@@ -339,6 +411,8 @@ export class HighwayScene {
         dummy.position.y = ty + 8 * scale - 1
         dummy.updateMatrix()
         crowns.setMatrixAt(count, dummy.matrix)
+        crowns.setColorAt(count, new THREE.Color().setHSL(
+          0.22 + 0.055 * Math.sin(i * 17 + side), 0.42, 0.42 + 0.09 * Math.cos(i * 41 + side)))
         count += 1
       }
     }
@@ -346,7 +420,8 @@ export class HighwayScene {
     crowns.count = count
     trunks.instanceMatrix.needsUpdate = true
     crowns.instanceMatrix.needsUpdate = true
-    group.add(trunks, crowns)
+    foliage.count = leafCount
+    group.add(trunks, crowns, foliage)
     this.scene.add(group)
     this.roadGroup = group
     this.centerIndex = center
@@ -365,10 +440,11 @@ export class HighwayScene {
     const groundY = telemetry.y ?? this.world.surfaceHeightAt(x, z)
     const localX = x - this.anchor.x
     const localZ = z - this.anchor.z
-    const deck = nearest && nearest.distance > 11.2 ? 0.03 : 0.06
+    const deck = nearest && nearest.distance > PAVEMENT ? 0.03 : 0.06
     placeCar(this.contact, telemetry, localX, localZ, this.world.surfaceHeightAt, deck, step)
     this.tyres.update(telemetry, this.contact, step, this.anchor)
-    this.traffic.update(telemetry.traffic ?? [], this.anchor)
+    this.traffic.update(telemetry.traffic ?? [], this.anchor, nearest.along, step, this.night,
+      this.weather === 'rain', telemetry.trafficDensity)
     this.contact.body.getWorldPosition(this.lights.position)
     this.contact.body.getWorldQuaternion(this.lights.quaternion)
     this.beam.visible = this.night
@@ -387,23 +463,48 @@ export class HighwayScene {
       this.orbitYaw = damp(this.orbitYaw, 0, step, 3)
       this.orbitPitch = damp(this.orbitPitch, 0, step, 3)
     }
-    const cameraYaw = heading + this.orbitYaw
-    const distance = 7.2 + clamp(Math.abs(speed) / 35, 0, 1) + Math.max(0, 1 / this.camera.aspect - 1) * 2
+    const bumper = this.view === 'Bumper'
+    const wide = this.view === 'Wide'
+    const cameraYaw = heading + (bumper ? 0 : this.orbitYaw)
+    const pace = clamp(Math.abs(speed) / 35, 0, 1)
+    const distance = bumper ? -2.1 : (wide ? 10 : 6.4) + pace + Math.max(0, 1 / this.camera.aspect - 1) * 2
+    const slope = nearest ? clamp((nearest.segment.b.y - nearest.segment.a.y) /
+      (Math.sqrt(nearest.segment.lengthSq) || 1), -0.15, 0.15) * Math.cos(cameraYaw - nearest.heading) : 0
+    const height = groundY - distance * slope + (bumper ? 0.85 : (wide ? 4.2 : 2.7) + this.orbitPitch * 4)
+    const aim = groundY + slope * 7 + (bumper ? 0.69 : wide ? -0.35 : 0.25)
+    this.carGroup.visible = !bumper
+    const fov = (bumper ? 68 : wide ? 55 : 48) + pace * 5
+    if (Math.abs(this.camera.fov - fov) > 0.05) {
+      this.camera.fov = fov
+      this.camera.updateProjectionMatrix()
+    }
     const desiredX = localX - Math.sin(cameraYaw) * distance
     const desiredZ = localZ + Math.cos(cameraYaw) * distance
-    if (dt === 0 || Math.hypot(desiredX - this.camera.position.x, desiredZ - this.camera.position.z) > 30) {
-      this.camera.position.set(desiredX, groundY + 2.7, desiredZ)
-      this.lookTarget.set(localX + Math.sin(cameraYaw) * 7, groundY - 0.35, localZ - Math.cos(cameraYaw) * 7)
+    // Carry the camera with the interpolated chassis before damping the
+    // relative view. Variable frame lengths must not change the chase gap.
+    if (this.lastCar && Math.hypot(x - this.lastCar.x, z - this.lastCar.z) < 20) {
+      for (const point of [this.camera.position, this.lookTarget]) {
+        point.x += x - this.lastCar.x
+        point.z += z - this.lastCar.z
+        point.y += groundY - this.lastCar.y
+      }
     }
-    const followRate = 9 + Math.abs(speed) * 2.5
+    this.lastCar = { x, y: groundY, z }
+    if (bumper || this.lastView !== this.view || dt === 0 || Math.hypot(desiredX - this.camera.position.x, desiredZ - this.camera.position.z) > 30) {
+      this.lastView = this.view
+      this.camera.position.set(desiredX, height, desiredZ)
+      this.lookTarget.set(localX + Math.sin(cameraYaw) * 7, aim, localZ - Math.cos(cameraYaw) * 7)
+    }
+    const followRate = this.dragging ? 30 : 13
     this.camera.position.x = damp(this.camera.position.x, desiredX, step, followRate)
     this.camera.position.z = damp(this.camera.position.z, desiredZ, step, followRate)
-    this.camera.position.y = damp(this.camera.position.y, groundY + 2.7 + this.orbitPitch * 4,
+    this.camera.position.y = damp(this.camera.position.y, height,
       step, 10 + Math.abs(speed) * 0.5)
     this.lookTarget.x = damp(this.lookTarget.x, localX + Math.sin(cameraYaw) * 7, step, followRate)
     this.lookTarget.z = damp(this.lookTarget.z, localZ - Math.cos(cameraYaw) * 7, step, followRate)
-    this.lookTarget.y = damp(this.lookTarget.y, groundY - 0.35, step, 10)
+    this.lookTarget.y = damp(this.lookTarget.y, aim, step, 10)
     this.camera.lookAt(this.lookTarget)
+    if (this.rain.visible) this.rain.userData.advance(step, this.camera)
 
     // Adapt resolution rather than silently dropping simulation frames.
     const now = performance.now()
@@ -424,6 +525,7 @@ export class HighwayScene {
   }
 
   dispose() {
+    this.buildingRequest?.abort()
     this.disposed = true
     this.resizeObserver.disconnect()
     this.canvas.removeEventListener('pointerdown', this.onDown)
@@ -434,6 +536,9 @@ export class HighwayScene {
     disposeCarVisual(this.carGroup)
     this.tyres.dispose()
     disposeGroup(this.traffic.group)
+    disposeGroup(this.rain)
+    this.pavement.dispose()
+    this.verge.dispose()
     this.tailGlow.dispose()
     this.glow.dispose()
     this.scene.background.dispose()

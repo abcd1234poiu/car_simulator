@@ -8,12 +8,12 @@ import north from './data/north.json' with { type: 'json' }
 import south from './data/south.json' with { type: 'json' }
 
 const CELL = 240
-const ROAD_HALF_WIDTH = 12
+import { PAVEMENT as ROAD_HALF_WIDTH } from './highwayDimensions.js'
 const SHOULDER = 2
 const key = (x, z) => `${x},${z}`
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value))
 
-function makeWorld(data) {
+export function makeWorld(data) {
   const points = data.points.map(([x, z, y]) => ({ x, z, y }))
   const segments = points.slice(1).map((b, index) => {
     const a = points[index]
@@ -40,14 +40,16 @@ function makeWorld(data) {
     maxZ: Math.max(...points.map((p) => p.z)) + 1000,
   }
   const headingAt = (segment) => Math.atan2(segment.dx, -segment.dz)
+  const lastIndex = segments.length - 1
+  const lastLength = data.length - lastIndex * data.step
   const pointAtDistance = (distance) => {
-    const raw = clamp(distance, 0, data.length) / data.step
-    const index = Math.min(segments.length - 1, Math.floor(raw))
-    const t = index === segments.length - 1 ? clamp(raw - index, 0, 1) : raw - index
+    const along = clamp(distance, 0, data.length)
+    const index = Math.min(lastIndex, Math.floor(along / data.step))
+    const t = (along - index * data.step) / (index === lastIndex ? lastLength : data.step)
     const segment = segments[index]
     return { x: segment.a.x + segment.dx * t, z: segment.a.z + segment.dz * t,
       y: segment.a.y + (segment.b.y - segment.a.y) * t,
-      heading: headingAt(segment), distance: raw * data.step }
+      heading: headingAt(segment), distance: along }
   }
   const nearby = (x, z) => {
     const cx = Math.floor(x / CELL)
@@ -75,7 +77,7 @@ function makeWorld(data) {
           bestSq = dSq
           best = { x: px, z: pz, y: segment.a.y + (segment.b.y - segment.a.y) * t,
             distance: Math.sqrt(dSq), heading: headingAt(segment), segment, t,
-            along: (segment.index + t) * data.step }
+            along: segment.index * data.step + t * (segment.index === lastIndex ? lastLength : data.step) }
         }
       }
     }
@@ -108,15 +110,17 @@ function makeWorld(data) {
   const spawn = pointAtDistance(0)
   const chosenTowns = data.towns.filter((_, index) => index % 7 === 0)
   const northbound = data.name.includes('northbound')
+  const from = data.from ?? (northbound ? 'Johor Bahru' : 'Bukit Kayu Hitam')
+  const to = data.to ?? (northbound ? 'Bukit Kayu Hitam' : 'Johor Bahru')
   const teleportPoints = [
-    { distance: 0, name: northbound ? 'Johor Bahru' : 'Bukit Kayu Hitam' },
+    { distance: 0, name: from },
     ...chosenTowns.map((town) => ({ distance: town.s, name: town.name })),
-    { distance: data.length - 200, name: northbound ? 'Bukit Kayu Hitam' : 'Johor Bahru' },
+    { distance: data.length - 200, name: to },
   ].map((point, index) => ({ ...pointAtDistance(point.distance), id: `${data.name}-${index}`, name: point.name }))
   const labelAt = (x, z) => {
     const along = nearestRoad(x, z)?.along ?? 0
     const next = data.towns.find((town) => town.s >= along)
-    return next?.name ?? (northbound ? 'Bukit Kayu Hitam' : 'Johor Bahru')
+    return next?.name ?? to
   }
   return { data, points, segments, bounds, SPAWN: spawn, WORLD_BOUNDS: bounds,
     ROAD_HALF_WIDTH, TELEPORT_POINTS: teleportPoints, pointAtDistance, nearestRoad,

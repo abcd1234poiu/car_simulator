@@ -1,6 +1,8 @@
 // Three.js helpers for the player's parametric car and sun sprite.
 
 import * as THREE from 'three'
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
+import { addSportBody } from './sportBody.js'
 
 export function createSunTexture() {
   const canvas = document.createElement('canvas')
@@ -89,7 +91,7 @@ const CAR_SHAPES = {
     glass: [[-1.1, 0.94], [-0.41, 1.32], [0.52, 1.34], [1.58, 1.05]],
     glassWidth: 1.62,
     roof: { z: 0.055, y: 1.34, length: 0.98, width: 1.56 },
-    spoiler: { z: 2.13, y: 1.21 }, scoop: true,
+    spoiler: { z: 2.13, y: 1.21 }, scoop: false,
   },
   hatch: {
     length: 3.98,
@@ -252,6 +254,18 @@ export function createCarModel(car, { plate } = {}) {
 
   const shape = CAR_SHAPES[car.bodyStyle] ?? CAR_SHAPES.coupe
   const isGT = car.bodyStyle === 'gt'
+  const electric = car.electric
+  const fastback = car.bodyStyle === 'muscle'
+  const sport = fastback || isGT
+  if (sport) {
+    paintMaterial.roughness = 0.29
+    paintMaterial.metalness = 0.42
+    glassMaterial.color.set(0x152531)
+    glassMaterial.roughness = 0.13
+    glassMaterial.metalness = 0.34
+    rimMaterial.color.set(isGT ? 0x747d87 : 0x9da5af)
+    caliperMaterial.color.set(isGT ? 0xee8428 : 0xd32520)
+  }
   const gtChromeMaterial = isGT ? chromeMaterial.clone() : null
   const gtTrimMaterial = isGT ? trimMaterial.clone() : null
   const gtLensMaterial = isGT ? lampLensMaterial.clone() : null
@@ -276,6 +290,9 @@ export function createCarModel(car, { plate } = {}) {
     return rod
   }
 
+  if (sport) {
+    addSportBody(group, car, shape, paintMaterial, glassMaterial, trimMaterial, darkChromeMaterial)
+  } else {
   // Main body with a slightly softer bevel and a subtle tumblehome for a more
   // rounded, production-car silhouette.
   const bodyGeometry = profileGeometry(shape.body, width, 0.075)
@@ -405,7 +422,7 @@ export function createCarModel(car, { plate } = {}) {
   }
 
   const roof = new THREE.Mesh(
-    new THREE.BoxGeometry(shape.roof.width, 0.06, shape.roof.length),
+    new RoundedBoxGeometry(shape.roof.width, 0.075, shape.roof.length, 2, 0.037),
     paintMaterial,
   )
   roof.position.set(0, shape.roof.y, shape.roof.z)
@@ -417,15 +434,22 @@ export function createCarModel(car, { plate } = {}) {
       shape.roof.z + shape.roof.length / 2 - 0.04], 0.011, darkChromeMaterial)
   }
 
+  const bPillar = new THREE.Mesh(new THREE.BoxGeometry(shape.glassWidth + 0.015, 0.3, 0.065), trimMaterial)
+  bPillar.position.set(0, shape.roof.y - 0.09, 0.02)
+  group.add(bPillar)
+  }
+
   // Hood creases and a center brake lamp add scale cues without licensed
   // emblems or brand-specific bodywork.
   for (const side of [-1, 1]) {
-    if (isGT) {
-      addRod([side * width * 0.23, 0.8, -2.07],
-        [side * width * 0.23, 0.875, -1.2], 0.006, darkChromeMaterial)
+    if (electric) {
+      addRod([side * 0.55, 0.824, -1.92], [side * 0.45, 0.893, -1.1], 0.007, darkChromeMaterial)
+    } else if (sport) {
       const hoodVent = new THREE.Mesh(
-        new THREE.BoxGeometry(0.15, 0.009, 0.12), trimMaterial)
-      hoodVent.position.set(side * 0.38, 0.876, -1.13)
+        new RoundedBoxGeometry(isGT ? 0.14 : 0.22, 0.025, 0.28, 1, 0.012), trimMaterial)
+      hoodVent.position.set(side * 0.38, 0.876, -1.4)
+      hoodVent.rotation.x = -0.052
+      hoodVent.rotation.y = side * 0.15
       group.add(hoodVent)
     } else {
       const crease = new THREE.Mesh(
@@ -440,20 +464,13 @@ export function createCarModel(car, { plate } = {}) {
     new THREE.BoxGeometry(0.42, 0.025, 0.025), brakeLightMaterial,
   )
   highBrake.position.set(0, shape.roof.y + 0.052, shape.roof.z + shape.roof.length / 2 + 0.02)
+  if (electric) highBrake.position.set(0, 1.285, 0.33)
   group.add(highBrake)
-
-  // B-pillar splitting the side glass into front and rear windows.
-  const bPillar = new THREE.Mesh(
-    new THREE.BoxGeometry(shape.glassWidth + 0.015, 0.3, 0.065),
-    trimMaterial,
-  )
-  bPillar.position.set(0, shape.roof.y - 0.09, 0.02)
-  group.add(bPillar)
 
   // Door handles and window sills.
   for (const side of [-1, 1]) {
-    const sill = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.07, length * 0.44), darkChromeMaterial)
-    sill.position.set(side * (width / 2 - 0.005), 0.39, 0.02)
+    const sill = new THREE.Mesh(new RoundedBoxGeometry(0.124, 0.08, length * 0.42, 2, 0.025), darkChromeMaterial)
+    sill.position.set(side * (width / 2 - 0.058), sport ? 0.21 : 0.39, 0.02)
     group.add(sill)
 
     if (isGT) {
@@ -461,19 +478,20 @@ export function createCarModel(car, { plate } = {}) {
       // are prominent cues in the reference's two-seat grand tourer.
       const vent = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.18, 0.25), trimMaterial)
       vent.name = 'gt-side-vent'
-      vent.position.set(side * (width / 2 + 0.025), 0.65, -0.58)
+      vent.position.set(side * (width / 2 - 0.022), 0.65, -0.58)
       group.add(vent)
       for (let stripe = 0; stripe < 3; stripe += 1) {
         const fin = new THREE.Mesh(new THREE.BoxGeometry(0.015, 0.014, 0.2), darkChromeMaterial)
-        fin.position.set(side * (width / 2 + 0.045), 0.59 + stripe * 0.054, -0.58)
+        fin.position.set(side * (width / 2 - 0.007), 0.59 + stripe * 0.054, -0.58)
         group.add(fin)
       }
       const rocker = new THREE.Mesh(
-        new THREE.BoxGeometry(0.05, 0.085, 1.45), paintMaterial)
-      rocker.position.set(side * (width / 2 + 0.005), 0.35, 0.28)
+        new RoundedBoxGeometry(0.12, 0.085, 1.78, 2, 0.032), paintMaterial)
+      rocker.position.set(side * (width / 2 - 0.068), 0.275, 0.05)
       group.add(rocker)
     }
 
+    if (sport) continue
     const handle = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.045, 0.2), chromeMaterial)
     handle.position.set(side * (width / 2 + 0.012), 0.82, 0.12)
     group.add(handle)
@@ -504,48 +522,58 @@ export function createCarModel(car, { plate } = {}) {
 
   // Front bumper, splitter, grille and lights.
   const frontZ = -length / 2
-  const splitter = new THREE.Mesh(new THREE.BoxGeometry(width * 0.94, 0.075, 0.32), trimMaterial)
-  splitter.position.set(0, 0.3, frontZ - 0.03)
+  const splitter = new THREE.Mesh(new RoundedBoxGeometry(width * 0.94, 0.048, 0.27, 2, 0.022), trimMaterial)
+  splitter.position.set(0, sport ? 0.2 : 0.3, frontZ + 0.058)
   group.add(splitter)
 
-  if (isGT) {
-    const fascia = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 12), paintMaterial)
-    fascia.scale.set(width * 0.48, 0.21, 0.16)
-    fascia.position.set(0, 0.67, frontZ + 0.035)
-    group.add(fascia)
-
-    // Rounded vertical grille, set ahead of the nose. A black inset and fine
-    // vertical vanes replace the generic rectangular grille.
+  if (electric) {
+    const inlet = new THREE.Mesh(new RoundedBoxGeometry(1.38, 0.19, 0.058, 3, 0.028), trimMaterial)
+    inlet.position.set(0, 0.344, frontZ - 0.008)
+    group.add(inlet)
+    addRod([-0.74, 0.65, frontZ - 0.037], [0.74, 0.65, frontZ - 0.037], 0.011, drlMaterial)
+  } else if (isGT) {
+    // Two horizontal intakes separated by a painted bumper beam.
     const grilleOutline = new THREE.Shape()
-    grilleOutline.moveTo(-0.48, 0.21)
-    grilleOutline.quadraticCurveTo(-0.59, 0.17, -0.56, 0.07)
-    grilleOutline.lineTo(-0.47, -0.17)
-    grilleOutline.quadraticCurveTo(0, -0.29, 0.47, -0.17)
-    grilleOutline.lineTo(0.56, 0.07)
-    grilleOutline.quadraticCurveTo(0.59, 0.17, 0.48, 0.21)
-    grilleOutline.quadraticCurveTo(0, 0.28, -0.48, 0.21)
+    grilleOutline.moveTo(-0.49, 0.102)
+    grilleOutline.lineTo(-0.39, -0.09)
+    grilleOutline.quadraticCurveTo(0, -0.125, 0.39, -0.09)
+    grilleOutline.lineTo(0.49, 0.102)
+    grilleOutline.quadraticCurveTo(0, 0.13, -0.49, 0.102)
     const frame = new THREE.Mesh(new THREE.ShapeGeometry(grilleOutline), gtChromeMaterial)
     frame.name = 'gt-grille-frame'
-    frame.position.set(0, 0.58, frontZ - 0.13)
+    frame.position.set(0, 0.606, frontZ - 0.035)
     group.add(frame)
     const grille = new THREE.Mesh(new THREE.ShapeGeometry(grilleOutline), gtTrimMaterial)
     grille.name = 'gt-grille'
     grille.scale.set(0.91, 0.88, 1)
-    grille.position.set(0, 0.58, frontZ - 0.137)
+    grille.position.set(0, 0.606, frontZ - 0.04)
     group.add(grille)
-    for (let index = -5; index <= 5; index += 1) {
-      const vane = new THREE.Mesh(
-        new THREE.BoxGeometry(0.017, 0.34 + 0.09 * (1 - Math.abs(index) / 5), 0.015),
-        darkChromeMaterial)
-      vane.position.set(index * 0.085, 0.56, frontZ - 0.148)
-      group.add(vane)
+    for (let index = 0; index < 5; index += 1) {
+      const w = 0.36 + index * 0.015
+      const y = 0.536 + index * 0.035
+      addRod([-w, y, frontZ - 0.044], [w, y, frontZ - 0.044], 0.005, darkChromeMaterial)
     }
     const lowerIntake = new THREE.Mesh(
-      new THREE.BoxGeometry(0.72, 0.045, 0.04), trimMaterial)
-    lowerIntake.position.set(0, 0.315, frontZ - 0.13)
+      new RoundedBoxGeometry(1.12, 0.166, 0.065, 2, 0.032), trimMaterial)
+    lowerIntake.position.set(0, 0.329, frontZ - 0.01)
     group.add(lowerIntake)
+  } else if (fastback) {
+    const opening = new THREE.Shape()
+    opening.moveTo(-0.55, 0.705)
+    opening.quadraticCurveTo(0, 0.77, 0.55, 0.705)
+    opening.lineTo(0.42, 0.48)
+    opening.quadraticCurveTo(0, 0.435, -0.42, 0.48)
+    opening.closePath()
+    const grille = new THREE.Mesh(new THREE.ExtrudeGeometry(opening,
+      { depth: 0.04, bevelSize: 0.016, bevelThickness: 0.01, bevelSegments: 3 }), trimMaterial)
+    grille.position.z = frontZ - 0.049
+    group.add(grille)
+    for (let i = 0; i < 6; i++) {
+      addRod([-0.41 - i * 0.016, 0.49 + i * 0.038, frontZ - 0.062],
+        [0.41 + i * 0.016, 0.49 + i * 0.038, frontZ - 0.062], 0.006, darkChromeMaterial)
+    }
   } else {
-    const grilleWidth = car.bodyStyle === 'muscle' ? 1.5 : car.bodyStyle === 'hatch' ? 1.02 : 1.24
+    const grilleWidth = car.bodyStyle === 'hatch' ? 1.02 : 1.24
     const grilleFrame = new THREE.Mesh(new THREE.BoxGeometry(grilleWidth, 0.3, 0.1), chromeMaterial)
     grilleFrame.position.set(0, 0.55, frontZ + 0.015)
     group.add(grilleFrame)
@@ -560,30 +588,57 @@ export function createCarModel(car, { plate } = {}) {
   }
 
   for (const side of [-1, 1]) {
+    if (electric) {
+      addRod([side * 0.49, 0.676, frontZ - 0.038], [side * 0.8, 0.688, frontZ - 0.038], 0.029, headlightMaterial)
+      addRod([side * 0.8, 0.688, frontZ - 0.038], [side * 0.68, 0.505, frontZ - 0.038], 0.012, drlMaterial)
+      continue
+    }
     if (isGT) {
       const lampShape = new THREE.Shape()
       lampShape.moveTo(0.43, 0.69)
       lampShape.quadraticCurveTo(0.58, 0.84, 0.9, 0.87)
       lampShape.quadraticCurveTo(0.95, 0.79, 0.79, 0.7)
       lampShape.quadraticCurveTo(0.6, 0.65, 0.43, 0.69)
-      const lamp = new THREE.Mesh(new THREE.ShapeGeometry(lampShape), gtTrimMaterial)
+      const lampGeometry = new THREE.ShapeGeometry(lampShape).translate(-0.66, -0.76, 0)
+      const lamp = new THREE.Mesh(lampGeometry, gtTrimMaterial)
       lamp.name = 'gt-swept-headlight'
       lamp.scale.x = side
-      lamp.position.z = frontZ - 0.125
+      lamp.position.set(side * 0.66, 0.69, frontZ - 0.035)
+      lamp.rotation.y = -side * 0.24
+      lamp.rotation.x = 0.32
       group.add(lamp)
-      const lens = new THREE.Mesh(new THREE.ShapeGeometry(lampShape), gtLensMaterial)
+      const lens = new THREE.Mesh(lampGeometry, gtLensMaterial)
       lens.scale.set(side * 0.86, 0.72, 1)
-      lens.position.set(side * 0.092, 0.2, frontZ - 0.132)
+      lens.rotation.copy(lamp.rotation)
+      lens.position.copy(lamp.position)
+      lens.translateZ(-0.006)
       group.add(lens)
       const projector = new THREE.Mesh(
         new THREE.CylinderGeometry(0.052, 0.052, 0.025, 16), headlightMaterial)
       projector.rotation.x = Math.PI / 2
-      projector.position.set(side * 0.66, 0.755, frontZ - 0.15)
+      projector.position.set(side * 0.66, 0.686, frontZ - 0.041)
       group.add(projector)
-      addRod([side * 0.47, 0.7, frontZ - 0.16],
-        [side * 0.75, 0.695, frontZ - 0.16], 0.012, drlMaterial)
-      const intake = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.21, 0.035), trimMaterial)
-      intake.position.set(side * 0.78, 0.43, frontZ - 0.11)
+      addRod([side * 0.47, 0.648, frontZ - 0.055],
+        [side * 0.75, 0.641, frontZ - 0.043], 0.012, drlMaterial)
+      const intake = new THREE.Mesh(new RoundedBoxGeometry(0.2, 0.19, 0.065, 2, 0.03), trimMaterial)
+      intake.position.set(side * 0.715, 0.4, frontZ + 0.013)
+      group.add(intake)
+      continue
+    }
+    if (fastback) {
+      const housing = new THREE.Mesh(new RoundedBoxGeometry(0.36, 0.128, 0.09, 2, 0.04), trimMaterial)
+      housing.position.set(side * 0.683, 0.674, frontZ - 0.024)
+      housing.rotation.z = side * 0.12
+      group.add(housing)
+      for (let i = 0; i < 3; i++) {
+        const x = 0.545 + i * 0.041
+        addRod([side * x, 0.625, frontZ - 0.07], [side * (x + 0.042), 0.702, frontZ - 0.07], 0.009, drlMaterial)
+      }
+      const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.044, 16, 10), headlightMaterial)
+      bulb.position.set(side * 0.756, 0.681, frontZ - 0.056)
+      group.add(bulb)
+      const intake = new THREE.Mesh(new RoundedBoxGeometry(0.24, 0.15, 0.075, 2, 0.035), trimMaterial)
+      intake.position.set(side * 0.699, 0.45, frontZ - 0.013)
       group.add(intake)
       continue
     }
@@ -614,19 +669,42 @@ export function createCarModel(car, { plate } = {}) {
 
   // Rear bumper, tail-light bar and exhaust tips.
   const rearZ = length / 2
-  const valance = new THREE.Mesh(new THREE.BoxGeometry(width * 0.94, 0.16, 0.22), trimMaterial)
+  const valance = new THREE.Mesh(new RoundedBoxGeometry(width * 0.94, 0.16, 0.22, 2, 0.065), trimMaterial)
   valance.position.set(0, 0.35, rearZ + 0.01)
   group.add(valance)
   const diffuser = new THREE.Mesh(new THREE.BoxGeometry(width * 0.73, 0.045, 0.3), darkChromeMaterial)
   diffuser.position.set(0, 0.24, rearZ + 0.03)
   group.add(diffuser)
 
-  const fastback = car.id === 'mustang-gt'
-  const tailHousing = new THREE.Mesh(new THREE.BoxGeometry(1.79, 0.31, 0.085), trimMaterial)
+  if (sport) {
+    for (const x of [-0.42, -0.21, 0.21, 0.42]) {
+      const vane = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.105, 0.34), trimMaterial)
+      vane.position.set(x, 0.24, rearZ + 0.018)
+      vane.rotation.x = -0.13
+      group.add(vane)
+    }
+    const recess = new THREE.Mesh(new RoundedBoxGeometry(0.59, 0.18, 0.045, 2, 0.02), trimMaterial)
+    recess.position.set(0, 0.55, rearZ + 0.014)
+    group.add(recess)
+    if (fastback) {
+      const lip = new THREE.Mesh(new RoundedBoxGeometry(1.62, 0.058, 0.19, 2, 0.028), darkChromeMaterial)
+      lip.position.set(0, 1.03, rearZ - 0.05)
+      lip.rotation.x = -0.18
+      group.add(lip)
+    }
+  }
+  const tailHousing = new THREE.Mesh(new RoundedBoxGeometry(1.74, 0.31, 0.085, 2, 0.04), trimMaterial)
   tailHousing.position.set(0, 0.79, rearZ - 0.005)
-  if (!isGT) group.add(tailHousing)
+  if (!isGT || electric) group.add(tailHousing)
+  if (electric) {
+    tailHousing.scale.y = 0.55
+    addRod([-0.81, 0.81, rearZ + 0.052], [0.81, 0.81, rearZ + 0.052], 0.019, brakeLightMaterial)
+    addRod([-0.7, 0.76, rearZ + 0.052], [0.7, 0.76, rearZ + 0.052], 0.009, brakeLightMaterial)
+  }
   for (const side of [-1, 1]) {
-    if (isGT) {
+    if (electric) {
+      addRod([side * 0.81, 0.81, rearZ + 0.052], [side * 0.7, 0.76, rearZ + 0.052], 0.019, brakeLightMaterial)
+    } else if (isGT) {
       for (const [offset, radius] of [[0.46, 0.085], [0.72, 0.113]]) {
         const bezel = new THREE.Mesh(new THREE.CylinderGeometry(radius + 0.03,
           radius + 0.03, 0.08, 32), trimMaterial)
@@ -639,7 +717,7 @@ export function createCarModel(car, { plate } = {}) {
       }
     } else if (fastback) {
       for (let i = 0; i < 3; i++) {
-        const blade = new THREE.Mesh(new THREE.BoxGeometry(0.066, 0.23, 0.07), brakeLightMaterial)
+        const blade = new THREE.Mesh(new RoundedBoxGeometry(0.066, 0.23, 0.07, 2, 0.022), brakeLightMaterial)
         blade.name = 'fastback-blade'
         blade.rotation.z = -side * 0.17
         blade.position.set(side * (0.46 + i * 0.15), 0.79, rearZ + 0.06)
@@ -650,8 +728,8 @@ export function createCarModel(car, { plate } = {}) {
       lamp.position.set(side * 0.6, 0.79, rearZ + 0.055)
       group.add(lamp)
     }
-    const reverseLamp = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.085, 0.04), reverseLightMaterial)
-    reverseLamp.position.set(side * 0.29, 0.69, rearZ + 0.055)
+    const reverseLamp = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.04, 0.04), reverseLightMaterial)
+    reverseLamp.position.set(side * (sport ? 0.47 : 0.29), sport ? 0.365 : 0.69, rearZ + (sport ? 0.12 : 0.055))
     group.add(reverseLamp)
   }
 
@@ -690,12 +768,19 @@ export function createCarModel(car, { plate } = {}) {
     metalness: 0.95,
     roughness: 0.22,
   })
-  const exhaustGeometry = new THREE.CylinderGeometry(0.06, 0.06, 0.18, 14)
-  for (const offset of isGT || fastback ? [-0.76, -0.61, 0.61, 0.76] : [-0.36, 0.36]) {
+  const exhaustGeometry = new THREE.CylinderGeometry(0.06, 0.06, 0.18, 24, 1, sport)
+  for (const offset of electric ? [] : sport ? [-0.76, -0.61, 0.61, 0.76] : [-0.36, 0.36]) {
     const exhaust = new THREE.Mesh(exhaustGeometry, exhaustMaterial)
     exhaust.rotation.x = Math.PI / 2
     exhaust.position.set(offset, 0.32, rearZ + 0.06)
     group.add(exhaust)
+    if (sport) {
+      const lip = new THREE.Mesh(new THREE.TorusGeometry(0.057, 0.006, 6, 24), exhaustMaterial)
+      lip.position.set(offset, 0.32, rearZ + 0.15)
+      const bore = new THREE.Mesh(new THREE.CircleGeometry(0.055, 24), tireMaterial)
+      bore.position.set(offset, 0.32, rearZ + 0.142)
+      group.add(lip, bore)
+    }
   }
 
   // Taxi roof sign.
@@ -737,8 +822,8 @@ export function createCarModel(car, { plate } = {}) {
     group.add(signBase)
   }
 
-  if (shape.spoiler) {
-    const wing = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.055, 0.28), trimMaterial)
+  if (shape.spoiler && !electric) {
+    const wing = new THREE.Mesh(new RoundedBoxGeometry(1.5, 0.055, 0.28, 2, 0.027), isGT ? paintMaterial : trimMaterial)
     wing.position.set(0, shape.spoiler.y, shape.spoiler.z)
     group.add(wing)
     for (const side of [-1, 1]) {
@@ -761,10 +846,14 @@ export function createCarModel(car, { plate } = {}) {
   )
   antenna.rotation.y = Math.PI / 4
   antenna.position.set(0, shape.roof.y + 0.08, shape.roof.z + shape.roof.length / 2 - 0.15)
+  if (electric) {
+    antenna.scale.set(0.62, 0.48, 0.8)
+    antenna.position.set(0, 1.33, 0.12)
+  }
   group.add(antenna)
 
   // Wheel-arch lips.
-  const archGeometry = new THREE.TorusGeometry(car.wheelRadius + 0.06, 0.042, 7, 24)
+  const archGeometry = new THREE.TorusGeometry(car.wheelRadius + 0.035, 0.028, 7, 32, Math.PI)
   const archMaterial = new THREE.MeshStandardMaterial({
     color: 0x0b0e12,
     metalness: 0.35,
@@ -775,15 +864,15 @@ export function createCarModel(car, { plate } = {}) {
   tireGeometry.rotateZ(Math.PI / 2)
   const rimGeometry = new THREE.CylinderGeometry(wheelRadius * 0.64, wheelRadius * 0.64, 0.29, 26)
   rimGeometry.rotateZ(Math.PI / 2)
-  const rimFaceGeometry = new THREE.CylinderGeometry(wheelRadius * 0.61, wheelRadius * 0.61, 0.035, 26)
-  rimFaceGeometry.rotateZ(Math.PI / 2)
-  const hubGeometry = new THREE.CylinderGeometry(wheelRadius * 0.17, wheelRadius * 0.17, 0.31, 16)
+  const rimFaceGeometry = new THREE.TorusGeometry(wheelRadius * 0.64, 0.014, 8, 40)
+  rimFaceGeometry.rotateY(Math.PI / 2)
+  const hubGeometry = new THREE.CylinderGeometry(wheelRadius * 0.17, wheelRadius * 0.17, 0.045, 16)
   hubGeometry.rotateZ(Math.PI / 2)
   const discGeometry = new THREE.CylinderGeometry(wheelRadius * 0.55, wheelRadius * 0.55, 0.025, 24)
   discGeometry.rotateZ(Math.PI / 2)
   const spokeCount = isGT ? 10 : 5
-  const spokeGeometry = new THREE.BoxGeometry(isGT ? 0.026 : 0.055,
-    wheelRadius * 0.92, isGT ? 0.038 : 0.065)
+  const spokeGeometry = new THREE.BoxGeometry(0.026,
+    wheelRadius * 0.54, isGT ? 0.024 : 0.05)
   const lugGeometry = new THREE.SphereGeometry(wheelRadius * 0.035, 6, 4)
   const sidewallGeometry = new THREE.TorusGeometry(wheelRadius * 0.72, wheelRadius * 0.16, 8, 24)
   sidewallGeometry.rotateY(Math.PI / 2)
@@ -793,7 +882,7 @@ export function createCarModel(car, { plate } = {}) {
   for (const side of [-1, 1]) {
     for (const axle of [-1, 1]) {
       const pivot = new THREE.Group()
-      pivot.position.set(side * (width / 2 - 0.03), wheelRadius, axle * axleZ)
+      pivot.position.set(side * (width / 2 - (sport ? 0.145 : 0.03)), wheelRadius, axle * axleZ)
 
       const spin = new THREE.Group()
 
@@ -808,7 +897,8 @@ export function createCarModel(car, { plate } = {}) {
         spin.add(groove)
       }
 
-      const rim = new THREE.Mesh(rimGeometry, rimMaterial)
+      const rim = new THREE.Mesh(rimGeometry, trimMaterial)
+      rim.scale.x = 0.81
       spin.add(rim)
       const rimFace = new THREE.Mesh(rimFaceGeometry, rimMaterial)
       rimFace.position.x = side * 0.145
@@ -819,11 +909,12 @@ export function createCarModel(car, { plate } = {}) {
 
       for (let index = 0; index < spokeCount; index += 1) {
         const spoke = new THREE.Mesh(spokeGeometry, rimMaterial)
-        spoke.rotation.x = (index / spokeCount) * Math.PI * 2
-        spoke.position.x = side * 0.152
+        const angle = (index / spokeCount) * Math.PI * 2
+        spoke.rotation.x = angle
+        spoke.position.set(side * 0.167, Math.cos(angle) * wheelRadius * 0.38,
+          Math.sin(angle) * wheelRadius * 0.38)
         spin.add(spoke)
         if (index % (spokeCount / 5) === 0) {
-          const angle = (index / spokeCount) * Math.PI * 2
           const lug = new THREE.Mesh(lugGeometry, darkChromeMaterial)
           lug.position.set(side * 0.177, Math.cos(angle) * wheelRadius * 0.16,
             Math.sin(angle) * wheelRadius * 0.16)
@@ -832,11 +923,11 @@ export function createCarModel(car, { plate } = {}) {
       }
 
       const disc = new THREE.Mesh(discGeometry, brakeDiscMaterial)
-      disc.position.x = -side * 0.01
+      disc.position.x = side * 0.128
       spin.add(disc)
 
-      const caliper = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.18, 0.09), caliperMaterial)
-      caliper.position.set(-side * 0.02, 0.1, 0)
+      const caliper = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.15, 0.07), caliperMaterial)
+      caliper.position.set(side * 0.147, 0, 0.14)
       pivot.add(caliper)
 
       pivot.add(spin)
@@ -844,8 +935,8 @@ export function createCarModel(car, { plate } = {}) {
 
       const arch = new THREE.Mesh(archGeometry, archMaterial)
       arch.rotation.y = Math.PI / 2
-      arch.position.set(side * (width / 2 - 0.015), wheelRadius + 0.03, axle * axleZ)
-      group.add(arch)
+      arch.position.set(side * (width / 2 + 0.015), wheelRadius, axle * axleZ)
+      if (!sport) group.add(arch)
 
       wheels.push({ pivot, spin, front: axle === -1 })
     }

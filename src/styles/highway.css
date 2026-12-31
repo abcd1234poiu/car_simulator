@@ -21,7 +21,7 @@
 .highway-right-rail { position: absolute; z-index: 10; top: 122px; right: 22px; display: flex; flex-direction: column; align-items: flex-end; gap: 12px; width: min(290px, 32vw); max-height: calc(100dvh - 148px); overflow-y: auto; }
 .highway-route-card { display: flex; flex-direction: column; gap: 6px; width: 100%; padding: 16px; border: 1px solid #badac87c; border-radius: 14px; color: #e9f6ee; background: #092820cb; box-shadow: 0 15px 35px #0006; backdrop-filter: blur(12px); }
 .highway-right-rail .range-selector {
-  position: sticky;
+  position: relative;
   top: 0;
   right: auto;
   flex: none;
@@ -194,4 +194,42 @@
     scrollbar-width: thin;
     scrollbar-color: #568583 transparent;
   }
+}
+.route-weather { display: flex; align-items: center; justify-content: space-between; margin: 16px 0 8px; }
+.route-weather select { padding: 8px; color: white; background: #153342; border: var(--hud-edge); border-radius: 8px; }
+.highway-screen small a { color: #91ebd6; }
+.highway-navigation { top: 126px; justify-items: start; }
+.highway-navigation .highway-minimap {
+  padding: 0; cursor: pointer; border: 3px solid #738c96;
+  box-shadow: 0 0 0 2px #0a161dcc, 0 8px 22px #0008;
+}
+.highway-navigation .highway-route-card {
+  background: #08151deb; border: 1px solid #aecbd42e;
+  border-left: 4px solid #ffcb54; gap: 7px; font-variant-numeric: tabular-nums;
+}
+.highway-route-card .route-heading { color: white; font: 700 13px system-ui; text-transform: none; letter-spacing: 0; }
+.route-shield { background: #ffcb54; color: #101d25; padding: 2px 7px; border-radius: 5px; font-style: normal; }
+.route-place, .route-facts { display: flex; gap: 8px; align-items: center; font-size: 14px; }
+.route-place em { color: #ffcb54; font: 800 10px system-ui; text-transform: uppercase; min-width: 30px; }
+.route-place b { margin-left: auto; white-space: nowrap; font-size: 12px; }
+.route-facts { border-top: 1px solid #ffffff26; padding-top: 7px; font-size: 11px; color: #bfd2dd; }
+.route-facts b { color: #ffcb54; }
+.highway-route-card .highway-progress i { background: #53c8ff; box-shadow: none; }
+@media (min-height: 710px) {
+  .highway-navigation { min-height: calc(100dvh - 475px); align-content: space-between; pointer-events: none; }
+  .highway-navigation .highway-minimap { pointer-events: auto; width: clamp(110px, 100dvh - 680px, 166px); height: auto; aspect-ratio: 1; }
+}
+@media (min-width: 1450px), (min-width: 1200px) and (max-width: 1300px) {
+  .highway-navigation .highway-minimap { position: fixed; left: 22px; bottom: 24px; width: 158px; height: 158px; }
+}
+@media (max-width: 900px), (max-height: 800px) {
+  .highway-route-card .route-facts, .highway-route-card small { display: none; }
+  .highway-navigation .highway-route-card { gap: 4px; }
+  .route-place, .highway-route-card .route-heading { font-size: 11px; }
+  .highway-navigation .highway-minimap { width: 122px; height: 122px; }
+}
+@media (max-height: 670px) {
+  .highway-navigation { top: 111px; }
+  .highway-navigation .highway-minimap { width: 80px; height: 80px; }
+  .highway-route-card .route-place:first-of-type, .highway-route-card .highway-progress { display: none; }
 }
